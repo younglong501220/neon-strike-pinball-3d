@@ -67,6 +67,7 @@ export class TableRenderer {
     Object.assign(key.shadow.camera, { near: 5, far: 55, left: -10, right: 10, top: 16, bottom: -16 });
     key.shadow.bias = -0.0005;
     key.shadow.normalBias = 0.02;
+    key.shadow.camera.updateProjectionMatrix();
     scene.add(key);
     const top = new THREE.PointLight(th.neonA, 1.3, 28);
     top.position.set(-1.5, 5.5, -7.5);

@@ -33,6 +33,7 @@ export default function App() {
   const [isMuted, setIsMuted] = useState(false);
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [contextLost, setContextLost] = useState(false);
+  const [noWebGL, setNoWebGL] = useState(false);
 
   const scorePopTimerRef = useRef<number | null>(null);
 
@@ -40,7 +41,9 @@ export default function App() {
     const mountEl = canvasMountRef.current;
     if (!mountEl) return;
 
-    const controller = createEngine(mountEl, tableId, {
+    let controller: EngineController;
+    try {
+    controller = createEngine(mountEl, tableId, {
       onScore: (nextScore, animate) => {
         setScore(nextScore);
         if (animate) {
@@ -67,6 +70,11 @@ export default function App() {
       },
       onContextLost: (lost) => setContextLost(lost)
     });
+    } catch (err) {
+      console.error(err);
+      setNoWebGL(true);
+      return;
+    }
 
     engineRef.current = controller;
 
@@ -108,6 +116,15 @@ export default function App() {
     <div className="relative w-screen h-screen overflow-hidden bg-[#060816] text-white select-none">
       {/* Isolated WebGL Viewport Container */}
       <div ref={canvasMountRef} className="fixed inset-0 w-full h-full" />
+
+      {noWebGL && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#060816] p-6 text-center">
+          <div className="max-w-sm rounded-xl border-2 border-[#ffbe0b] bg-[#140d28] p-6">
+            <h2 className="font-arcade-display text-2xl font-bold tracking-wider text-[#ff4ecd]">NEON STRIKE 3D</h2>
+            <p className="mt-3 text-sm text-slate-200">這台裝置或瀏覽器目前開不了 3D 畫面（WebGL）。請換一個瀏覽器，或在瀏覽器設定裡開啟「硬體加速」後重新整理。</p>
+          </div>
+        </div>
+      )}
 
       {/* WebGL Context Lost Fallback */}
       {contextLost && (
