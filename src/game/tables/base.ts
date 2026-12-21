@@ -29,9 +29,17 @@ export function frameWalls(): WallDef[] {
 /** 坡道入口（或凹槽）三面牆，xc 為中心 */
 export function mouthWalls(xc: number): WallDef[] {
   return [
-    { a: [xc - 0.75, -2.95], b: [xc - 0.75, -2.05], t: 0.2, kind: 'guide' },
-    { a: [xc + 0.75, -2.95], b: [xc + 0.75, -2.05], t: 0.2, kind: 'guide' },
-    { a: [xc - 0.75, -2.95], b: [xc + 0.75, -2.95], t: 0.2, kind: 'guide' }
+    { a: [xc - 0.75, -2.75], b: [xc - 0.75, -2.05], t: 0.2, kind: 'guide' },
+    { a: [xc + 0.75, -2.75], b: [xc + 0.75, -2.05], t: 0.2, kind: 'guide' },
+    // 斜屋頂：從上面掉下來的球會滑走，不會停在上面
+    ...mouthRoof(xc)
+  ];
+}
+
+export function mouthRoof(xc: number): WallDef[] {
+  return [
+    { a: [xc - 0.85, -2.72], b: [xc, -3.3], t: 0.2, kind: 'guide' },
+    { a: [xc, -3.3], b: [xc + 0.85, -2.72], t: 0.2, kind: 'guide' }
   ];
 }
 

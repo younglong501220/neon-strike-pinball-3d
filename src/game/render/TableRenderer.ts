@@ -43,7 +43,7 @@ export class TableRenderer {
   private neonTubes: Array<{ core: THREE.MeshStandardMaterial; halo: THREE.MeshBasicMaterial; light: THREE.PointLight }> = [];
   private gateMat: THREE.MeshStandardMaterial;
   private plunger = new THREE.Group();
-  private kickPiston: THREE.Mesh | null = null;
+  private kickPistons: THREE.Mesh[] = [];
   private sparks: Spark[] = [];
   private popups: Array<{ sprite: THREE.Sprite; canvas: HTMLCanvasElement; tex: THREE.CanvasTexture; life: number }> = [];
   private textures: THREE.Texture[] = [];
@@ -401,7 +401,7 @@ export class TableRenderer {
       piston.rotation.x = Math.PI / 2;
       piston.position.set(k.px, 0.4, k.z1 + 0.35);
       this.scene.add(piston);
-      this.kickPiston = piston;
+      this.kickPistons.push(piston);
     }
   }
 
@@ -678,8 +678,8 @@ export class TableRenderer {
     this.rampGlow.forEach((m) => {
       m.emissiveIntensity = st.multiball ? 0.5 + 0.5 * blink(4) : 0.35;
     });
-    if (this.kickPiston) {
-      const mat = this.kickPiston.material as THREE.MeshStandardMaterial;
+    for (const piston of this.kickPistons) {
+      const mat = piston.material as THREE.MeshStandardMaterial;
       mat.emissiveIntensity = st.kickbackLit ? 0.9 : 0.1;
     }
 
@@ -693,7 +693,7 @@ export class TableRenderer {
     this.setInsert(ins.get('lock2'), st.locks >= 2 ? 1 : 0.05);
     this.setInsert(ins.get('lock3'), st.locks >= 3 ? 1 : 0.05);
     for (let k = 2; k <= 5; k++) this.setInsert(ins.get('mult' + k), st.multiplier >= k ? 1 : 0.05);
-    this.setInsert(ins.get('kickback'), st.kickbackLit ? 1 : 0.05);
+    for (const [id, obj] of ins) if (id.startsWith('kickback')) this.setInsert(obj, st.kickbackLit ? 1 : 0.05);
     this.setInsert(ins.get('save'), st.ballSave > 2 ? 1 : st.ballSave > 0 ? blink(4) : 0.05);
     this.setInsert(ins.get('magnet-light'), st.magnetArmed ? blink(2) : 0.05);
     for (const [id, obj] of ins) if (id.startsWith('bank-light')) this.setInsert(obj, !st.lockLit && !st.multiball ? blink(1.5) : 0.1);

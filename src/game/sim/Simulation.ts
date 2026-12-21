@@ -253,7 +253,7 @@ export class Simulation {
     def.magnets.forEach(() => this.magnetActive.push(0));
 
     for (let i = 0; i < MAX_BALLS; i++) {
-      const body = new CANNON.Body({ mass: 1, material: ballMat, linearDamping: 0.015, angularDamping: 0.02 });
+      const body = new CANNON.Body({ mass: 1, material: ballMat, linearDamping: def.physics?.damping ?? 0.015, angularDamping: 0.02 });
       body.addShape(new CANNON.Sphere(BALL_RADIUS));
       const ball: Ball = {
         id: i, body, state: 'idle', inWorld: false, inShooter: false, mechIdx: -1,
@@ -671,11 +671,12 @@ export class Simulation {
     }
 
     // 卡住時推一下
-    if (!ball.inShooter) {
+    // （擋板區除外，那裡停住通常是玩家在托球）
+    if (!ball.inShooter && p.z < 7.0) {
       if (Math.hypot(v.x, v.z) < 0.12) {
         ball.stuck += dt;
         if (ball.stuck > 2.2) {
-          v.set((Math.random() - 0.5) * 3.5, 0, 5.5);
+          v.set((Math.random() < 0.5 ? -1 : 1) * (3 + Math.random() * 2), 0, Math.random() < 0.5 ? -3 : 4);
           ball.stuck = 0;
         }
       } else ball.stuck = 0;

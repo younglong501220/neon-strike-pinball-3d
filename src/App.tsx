@@ -411,7 +411,7 @@ export default function App() {
       {/* 開場：選模式 */}
       {menuOpen && !noWebGL && (
         <div role="dialog" aria-modal="true" className="fixed inset-0 z-20 flex items-center justify-center bg-[#05040e]/80 p-4">
-          <div className="modal-scanlines w-full max-w-[480px] rounded-2xl border-[3px] border-[#ffbe0b] px-6 py-7 text-center shadow-[0_0_42px_rgba(255,0,128,0.45)]">
+          <div className="modal-scanlines max-h-[94vh] w-full max-w-[480px] overflow-y-auto rounded-2xl border-[3px] border-[#ffbe0b] px-6 py-7 text-center shadow-[0_0_42px_rgba(255,0,128,0.45)]">
             <h2 className="font-arcade-display text-[34px] leading-none font-bold tracking-[3px] text-[#ff2ec4] [text-shadow:0_0_10px_#ff009d,0_0_26px_rgba(255,0,157,0.8)]">
               NEON STRIKE 3D
             </h2>

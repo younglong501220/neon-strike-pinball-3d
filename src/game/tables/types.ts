@@ -17,7 +17,7 @@ export interface TableTheme {
   /** 場景背景與霧 */
   sky: number;
   /** 檯面圖案種類 */
-  motif: 'city' | 'space' | 'ocean' | 'lava';
+  motif: 'city' | 'space' | 'ocean' | 'lava' | 'haunted' | 'jungle' | 'ice' | 'steam';
 }
 
 export interface WallDef {
@@ -155,6 +155,8 @@ export interface TableDef {
   kickbacks: KickbackDef[];
   orbits: OrbitDef[];
   inserts: InsertDef[];
+  /** 物理微調：球的阻力（冰面較滑） */
+  physics?: { damping?: number };
   /** 提示文字：鎖球洞在哪、三標在哪 */
   hints: { lock: string; bank: string };
 }

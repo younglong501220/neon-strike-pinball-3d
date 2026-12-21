@@ -166,6 +166,168 @@ export function createPlayfieldTexture(def: TableDef, maxAniso: number): THREE.C
     ctx.fillRect(0, 0, W, H);
   }
 
+  if (t.motif === 'haunted') {
+    // 月亮、古堡剪影、蝙蝠、霧
+    const moon = ctx.createRadialGradient(px(2.4), pz(-8.2), 10, px(2.4), pz(-8.2), 150);
+    moon.addColorStop(0, 'rgba(255, 245, 210, 0.55)');
+    moon.addColorStop(0.5, 'rgba(255, 230, 160, 0.18)');
+    moon.addColorStop(1, 'rgba(255, 230, 160, 0)');
+    ctx.fillStyle = moon;
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(20, 8, 36, 0.85)';
+    const base = pz(-2.6);
+    const towers: Array<[number, number, number]> = [[px(-4.6), 70, 420], [px(-3.2), 120, 300], [px(-1.6), 90, 520], [px(0.2), 150, 360], [px(2.0), 90, 460], [px(3.6), 110, 320]];
+    for (const [x, w, h] of towers) {
+      ctx.fillRect(x - w / 2, base - h, w, h);
+      ctx.beginPath();
+      ctx.moveTo(x - w / 2 - 10, base - h);
+      ctx.lineTo(x, base - h - 90);
+      ctx.lineTo(x + w / 2 + 10, base - h);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 190, 90, 0.35)';
+      ctx.fillRect(x - 8, base - h + 60, 16, 26);
+      ctx.fillStyle = 'rgba(20, 8, 36, 0.85)';
+    }
+    ctx.fillStyle = 'rgba(10, 4, 20, 0.7)';
+    for (let i = 0; i < 9; i++) {
+      const bx = 120 + ((i * 97) % 800);
+      const by = 140 + ((i * 53) % 400);
+      ctx.beginPath();
+      ctx.moveTo(bx, by);
+      ctx.quadraticCurveTo(bx - 18, by - 16, bx - 34, by - 2);
+      ctx.quadraticCurveTo(bx - 18, by - 6, bx, by + 6);
+      ctx.quadraticCurveTo(bx + 18, by - 6, bx + 34, by - 2);
+      ctx.quadraticCurveTo(bx + 18, by - 16, bx, by);
+      ctx.fill();
+    }
+    const fog = ctx.createLinearGradient(0, pz(0), 0, pz(6));
+    fog.addColorStop(0, 'rgba(125, 255, 155, 0)');
+    fog.addColorStop(0.5, 'rgba(125, 255, 155, 0.08)');
+    fog.addColorStop(1, 'rgba(125, 255, 155, 0)');
+    ctx.fillStyle = fog;
+    ctx.fillRect(0, 0, W, H);
+  } else if (t.motif === 'jungle') {
+    // 大片葉子、瀑布、藤蔓
+    let seed = 57;
+    const rnd = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
+    for (let i = 0; i < 26; i++) {
+      const x = rnd() * W;
+      const y = rnd() * H;
+      const r = 60 + rnd() * 90;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(rnd() * Math.PI * 2);
+      ctx.fillStyle = `rgba(${40 + rnd() * 40}, ${110 + rnd() * 60}, ${40 + rnd() * 30}, 0.28)`;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r, r * 0.38, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(20, 60, 20, 0.4)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(-r, 0);
+      ctx.lineTo(r, 0);
+      ctx.stroke();
+      ctx.restore();
+    }
+    for (const x of [px(-4.6), px(3.4)]) {
+      const g = ctx.createLinearGradient(0, pz(-6), 0, pz(1));
+      g.addColorStop(0, 'rgba(160, 230, 255, 0.35)');
+      g.addColorStop(1, 'rgba(160, 230, 255, 0.05)');
+      ctx.fillStyle = g;
+      ctx.fillRect(x - 40, pz(-6), 80, pz(1) - pz(-6));
+    }
+    ctx.strokeStyle = 'rgba(70, 140, 40, 0.45)';
+    ctx.lineWidth = 6;
+    for (let k = 0; k < 5; k++) {
+      ctx.beginPath();
+      const x0 = 100 + k * 200;
+      ctx.moveTo(x0, 0);
+      for (let y = 0; y < pz(-2); y += 20) ctx.lineTo(x0 + Math.sin(y / 60 + k) * 30, y);
+      ctx.stroke();
+    }
+  } else if (t.motif === 'ice') {
+    // 極光帶、雪花、冰裂紋
+    for (let k = 0; k < 3; k++) {
+      ctx.strokeStyle = k === 1 ? 'rgba(179, 139, 255, 0.22)' : 'rgba(107, 255, 216, 0.22)';
+      ctx.lineWidth = 60 - k * 14;
+      ctx.beginPath();
+      for (let x = -40; x <= W + 40; x += 20) {
+        const y = pz(-9 + k * 1.6) + Math.sin(x / 120 + k * 1.3) * 60;
+        if (x === -40) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    let seed = 71;
+    const rnd = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
+    ctx.strokeStyle = 'rgba(232, 246, 255, 0.35)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 40; i++) {
+      const x = rnd() * W;
+      const y = rnd() * H;
+      const r = 6 + rnd() * 12;
+      for (let a = 0; a < 3; a++) {
+        const ang = (a * Math.PI) / 3;
+        ctx.beginPath();
+        ctx.moveTo(x - Math.cos(ang) * r, y - Math.sin(ang) * r);
+        ctx.lineTo(x + Math.cos(ang) * r, y + Math.sin(ang) * r);
+        ctx.stroke();
+      }
+    }
+    ctx.strokeStyle = 'rgba(200, 235, 255, 0.18)';
+    ctx.lineWidth = 2;
+    for (let c = 0; c < 10; c++) {
+      let x = rnd() * W;
+      let y = pz(-2) + rnd() * (H - pz(-2));
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      for (let k = 0; k < 5; k++) {
+        x += (rnd() - 0.5) * 120;
+        y += (rnd() - 0.5) * 120;
+        ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+  } else if (t.motif === 'steam') {
+    // 齒輪、鉚釘鋼板、管線
+    const gear = (x: number, y: number, r: number, teeth: number, a: string) => {
+      ctx.fillStyle = a;
+      ctx.beginPath();
+      for (let i = 0; i < teeth * 2; i++) {
+        const ang = (i / (teeth * 2)) * Math.PI * 2;
+        const rr = i % 2 ? r : r * 1.18;
+        ctx.lineTo(x + Math.cos(ang) * rr, y + Math.sin(ang) * rr);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = 'rgba(20, 13, 6, 0.9)';
+      ctx.beginPath();
+      ctx.arc(x, y, r * 0.35, 0, Math.PI * 2);
+      ctx.fill();
+    };
+    gear(px(-3.6), pz(-7), 150, 12, 'rgba(180, 120, 50, 0.22)');
+    gear(px(2.4), pz(-5.5), 110, 10, 'rgba(180, 140, 70, 0.2)');
+    gear(px(-0.6), pz(3.2), 200, 16, 'rgba(160, 110, 40, 0.16)');
+    gear(px(3.2), pz(5.5), 80, 8, 'rgba(77, 214, 200, 0.16)');
+    ctx.fillStyle = 'rgba(255, 224, 138, 0.18)';
+    for (let y = 40; y < H; y += 128) for (let x = 40; x < W; x += 128) {
+      ctx.beginPath();
+      ctx.arc(x, y, 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(77, 214, 200, 0.22)';
+    ctx.lineWidth = 16;
+    ctx.beginPath();
+    ctx.moveTo(px(-5.8), pz(6));
+    ctx.lineTo(px(-5.8), pz(-4));
+    ctx.lineTo(px(-3.6), pz(-4));
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(px(4.4), pz(6));
+    ctx.lineTo(px(4.4), pz(-3));
+    ctx.stroke();
+  }
+
   // 透視格線（下半部）
   ctx.strokeStyle = hex(t.neonB, 0.09);
   ctx.lineWidth = 2;
