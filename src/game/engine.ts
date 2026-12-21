@@ -3,7 +3,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { gamePause } from '../pauseControl';
 import { ArcadeAudio } from './audio';
 import { Simulation } from './sim/Simulation';
-import { Rules, type RulesStatus } from './rules/Rules';
+import { Rules, type RulesStatus, type GameMode, type GameStats } from './rules/Rules';
 import { TableRenderer } from './render/TableRenderer';
 import { TABLES } from './tables';
 
@@ -16,7 +16,7 @@ export interface EngineCallbacks {
   onCharge(ratio: number): void;
   onBanner(text: string | null, kind: 'info' | 'big'): void;
   onStatus(st: RulesStatus): void;
-  onGameOver(active: boolean, finalScore: number, isNewRecord: boolean): void;
+  onGameOver(active: boolean, finalScore: number, isNewRecord: boolean, stats?: GameStats): void;
   onContextLost?(lost: boolean): void;
 }
 
@@ -25,6 +25,8 @@ export interface EngineController {
   setRightFlipper(pressed: boolean): void;
   setPlungerDown(down: boolean): void;
   setMuted(muted: boolean): void;
+  /** 開始一局（選好模式後） */
+  start(mode: GameMode): void;
   restart(): void;
   dispose(): void;
 }
@@ -49,16 +51,20 @@ export function createEngine(mountEl: HTMLElement, tableId: string, cb: EngineCa
   const def = TABLES.find((t) => t.id === tableId) ?? TABLES[0];
   const lowQ = detectSoftwareWebGL();
   const audio = new ArcadeAudio();
-  const hiKey = SAVE_PREFIX + 'hi-' + def.id;
-  let hi = 0;
-  try {
-    hi = parseInt(localStorage.getItem(hiKey) || '0', 10) || 0;
-  } catch {
-    hi = 0;
-  }
+  let mode: GameMode = 'mission';
+  const hiKey = () => SAVE_PREFIX + 'hi-' + def.id + '-' + mode;
+  const readHi = () => {
+    try {
+      return parseInt(localStorage.getItem(hiKey()) || '0', 10) || 0;
+    } catch {
+      return 0;
+    }
+  };
+  let hi = readHi();
   cb.onHighScore(hi);
 
-  let gameOver = false;
+  // 還沒選模式前不開始
+  let gameOver = true;
   const rules = new Rules({
     onScore: (s, animate) => {
       cb.onScore(s, animate);
@@ -69,22 +75,22 @@ export function createEngine(mountEl: HTMLElement, tableId: string, cb: EngineCa
     },
     onBanner: (text, kind) => cb.onBanner(text, kind ?? 'info'),
     onBall: (b, total) => cb.onBall(b, total),
-    onGameOver: (score) => {
+    onGameOver: (score, stats) => {
       gameOver = true;
       let rec = false;
       try {
-        const saved = parseInt(localStorage.getItem(hiKey) || '0', 10) || 0;
+        const saved = readHi();
         if (score > saved) {
-          localStorage.setItem(hiKey, String(score));
+          localStorage.setItem(hiKey(), String(score));
           rec = score > 0;
         }
       } catch {
         // 無法存檔時略過
       }
-      cb.onGameOver(true, score, rec);
+      cb.onGameOver(true, score, rec, stats);
     },
     onSound: (n) => audio.play(n)
-  });
+  }, def.id);
   const sim = new Simulation(def, rules);
   rules.attach(sim);
 
@@ -112,7 +118,15 @@ export function createEngine(mountEl: HTMLElement, tableId: string, cb: EngineCa
   view.scene.environment = env;
   pmrem.dispose();
 
-  rules.startGame();
+  const startGame = (m: GameMode) => {
+    audio.ensure();
+    mode = m;
+    hi = readHi();
+    cb.onHighScore(hi);
+    gameOver = false;
+    cb.onGameOver(false, 0, false);
+    rules.startGame(m);
+  };
 
   // ---------------------------------------------------------------- 操作
   const keyDown = (e: KeyboardEvent) => {
@@ -262,11 +276,11 @@ export function createEngine(mountEl: HTMLElement, tableId: string, cb: EngineCa
     setMuted(m) {
       audio.setMuted(m);
     },
+    start(m) {
+      startGame(m);
+    },
     restart() {
-      audio.ensure();
-      gameOver = false;
-      cb.onGameOver(false, 0, false);
-      rules.startGame();
+      startGame(mode);
     },
     dispose() {
       disposed = true;

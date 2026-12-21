@@ -1,10 +1,35 @@
 import type { SimHooks, Simulation } from '../sim/Simulation';
+import { MISSIONS, type GoalKind, type MissionSet } from './missions';
 
-// 計分與玩法規則（第一階段：霓虹都市）。
-// 坡道、環形軌道連續打中有連擊加倍；N-E-O-N 通道全亮 → 獎勵倍數 +1、磁鐵待命；
+// 計分與玩法規則。
+// 坡道、環形軌道連續打中有連擊加倍；頂端通道全亮 → 獎勵倍數 +1、磁鐵待命；
 // 打倒三個標靶 → 亮起鎖球與出口回彈；鎖滿 3 顆 → 三球齊發（多球），坡道與軌道變成大獎。
+// 任務模式：依序完成檯面的任務，全部完成進入終極任務（限時、得分加倍），之後再來一輪。
+
+export type GameMode = 'mission' | 'classic';
+
+export interface MissionStatus {
+  index: number;
+  total: number;
+  name: string;
+  desc: string;
+  progress: number;
+  count: number;
+  round: number;
+  done: boolean[];
+}
+
+export interface GameStats {
+  missionsDone: number;
+  wizards: number;
+  jackpots: number;
+  bestCombo: number;
+  ramps: number;
+  multiballs: number;
+}
 
 export interface RulesStatus {
+  mode: GameMode;
   score: number;
   ball: number;
   ballsTotal: number;
@@ -21,22 +46,26 @@ export interface RulesStatus {
   combo: number;
   gameOver: boolean;
   ballsInPlay: number;
+  mission: MissionStatus | null;
+  wizard: { name: string; desc: string; left: number } | null;
 }
 
 export interface RulesCallbacks {
   onScore(score: number, animate: boolean): void;
   onBanner(text: string | null, kind?: 'info' | 'big'): void;
   onBall(ball: number, total: number): void;
-  onGameOver(score: number): void;
+  onGameOver(score: number, stats: GameStats): void;
   onSound(name: string): void;
 }
 
 const BALLS_PER_GAME = 3;
 const BALL_SAVE_SEC = 8;
 const MB_SAVE_SEC = 12;
+const WIZARD_MULT = 3;
 
 export class Rules implements SimHooks {
   sim!: Simulation;
+  mode: GameMode = 'mission';
   score = 0;
   ball = 1;
   multiplier = 1;
@@ -53,13 +82,22 @@ export class Rules implements SimHooks {
   magnetReady = false;
   combo = 0;
   comboUntil = 0;
-  gameOver = false;
+  gameOver = true;
   bonus = 0;
+  // 任務
+  missionIdx = 0;
+  missionProgress = 0;
+  round = 1;
+  wizardUntil = 0;
+  stats: GameStats = { missionsDone: 0, wizards: 0, jackpots: 0, bestCombo: 0, ramps: 0, multiballs: 0 };
+  deferred: Array<{ when: () => boolean; run: () => void }> = [];
   private bannerUntil = 0;
   private cb: RulesCallbacks;
+  private set: MissionSet | null;
 
-  constructor(cb: RulesCallbacks) {
+  constructor(cb: RulesCallbacks, tableId: string) {
     this.cb = cb;
+    this.set = MISSIONS[tableId] ?? null;
   }
 
   attach(sim: Simulation) {
@@ -70,7 +108,12 @@ export class Rules implements SimHooks {
     return this.sim.time;
   }
 
-  startGame() {
+  get wizardActive() {
+    return this.wizardUntil > 0;
+  }
+
+  startGame(mode: GameMode = this.mode) {
+    this.mode = this.set ? mode : 'classic';
     this.score = 0;
     this.ball = 1;
     this.multiplier = 1;
@@ -86,23 +129,38 @@ export class Rules implements SimHooks {
     this.combo = 0;
     this.gameOver = false;
     this.bonus = 0;
+    this.missionIdx = 0;
+    this.missionProgress = 0;
+    this.round = 1;
+    this.wizardUntil = 0;
+    this.stats = { missionsDone: 0, wizards: 0, jackpots: 0, bestCombo: 0, ramps: 0, multiballs: 0 };
+    this.deferred.length = 0;
     this.sim.resetAll();
     this.cb.onScore(0, false);
     this.cb.onBall(1, BALLS_PER_GAME);
     this.serveNext();
+    if (this.mode === 'mission' && this.set) {
+      const m = this.set.missions[0];
+      this.banner(`任務 1：${m.name} — ${m.desc}`, 'big', 3.5);
+    }
   }
 
   private serveNext() {
     this.ballSaveArmed = true;
     this.ballSaveUntil = 0;
     this.sim.serveBall(false);
-    this.banner(`第 ${this.ball} 球 · 按住 S／▼ 蓄力發射`);
+    if (this.mode === 'classic' || this.ball > 1) this.banner(`第 ${this.ball} 球 · 按住 S／▼ 或空白鍵蓄力發射`);
   }
 
+  /** 加分；animate 時在得分位置跳出數字 */
   add(points: number, animate = true) {
     if (this.gameOver) return;
-    this.score += points;
+    const pts = Math.round(this.wizardActive ? points * WIZARD_MULT : points);
+    this.score += pts;
     this.cb.onScore(this.score, animate);
+    if (animate && pts >= 1000) {
+      this.sim.fx.push({ kind: 'popup', x: this.sim.hx, z: this.sim.hz, name: '+' + pts.toLocaleString(), color: pts >= 20000 ? 0xff2ec4 : 0xffd166 });
+    }
   }
 
   banner(text: string, kind: 'info' | 'big' = 'info', sec = 2.2) {
@@ -117,10 +175,26 @@ export class Rules implements SimHooks {
       this.cb.onBanner(null);
     }
     if (this.combo && this.now > this.comboUntil) this.combo = 0;
+    if (this.wizardActive && this.now > this.wizardUntil) this.endWizard();
   }
 
   status(): RulesStatus {
+    let mission: MissionStatus | null = null;
+    if (this.mode === 'mission' && this.set && !this.wizardActive && this.missionIdx < this.set.missions.length) {
+      const m = this.set.missions[this.missionIdx];
+      mission = {
+        index: this.missionIdx,
+        total: this.set.missions.length,
+        name: m.name,
+        desc: m.desc,
+        progress: this.missionProgress,
+        count: this.missionTarget(),
+        round: this.round,
+        done: this.set.missions.map((_, i) => i < this.missionIdx)
+      };
+    }
     return {
+      mode: this.mode,
       score: this.score,
       ball: this.ball,
       ballsTotal: BALLS_PER_GAME,
@@ -136,14 +210,88 @@ export class Rules implements SimHooks {
       magnetArmed: this.magnetReady,
       combo: this.combo,
       gameOver: this.gameOver,
-      ballsInPlay: this.sim.activeCount()
+      ballsInPlay: this.sim.activeCount(),
+      mission,
+      wizard:
+        this.wizardActive && this.set
+          ? { name: this.set.wizard.name, desc: this.set.wizard.desc, left: Math.max(0, this.wizardUntil - this.now) }
+          : null
     };
+  }
+
+  // ------------------------------------------------------------ 任務
+  private missionTarget(): number {
+    if (!this.set) return 1;
+    const m = this.set.missions[this.missionIdx];
+    // 第二輪起數量加一些（連擊、多球除外）
+    if (this.round > 1 && m.kind !== 'combo' && m.kind !== 'multiball') return m.count + this.round - 1;
+    return m.count;
+  }
+
+  private count(kind: GoalKind, n = 1) {
+    if (this.mode !== 'mission' || !this.set || this.wizardActive || this.gameOver) return;
+    if (this.missionIdx >= this.set.missions.length) return;
+    const m = this.set.missions[this.missionIdx];
+    if (m.kind !== kind) return;
+    if (kind === 'combo') this.missionProgress = Math.max(this.missionProgress, n);
+    else this.missionProgress += n;
+    const target = this.missionTarget();
+    if (this.missionProgress >= target) {
+      this.completeMission();
+    } else if (kind !== 'combo') {
+      this.banner(`任務「${m.name}」${this.missionProgress}／${target}`);
+    }
+  }
+
+  private completeMission() {
+    if (!this.set) return;
+    const m = this.set.missions[this.missionIdx];
+    const award = 25000 * (this.missionIdx + 1) * this.round;
+    this.add(award);
+    this.stats.missionsDone += 1;
+    this.cb.onSound('award');
+    this.sim.fx.push({ kind: 'shake', amount: 0.25 });
+    this.missionIdx += 1;
+    this.missionProgress = 0;
+    if (this.missionIdx >= this.set.missions.length) {
+      this.banner(`任務完成：${m.name} +${award.toLocaleString()}！全部完成，終極任務來了…`, 'big', 3);
+      const t0 = this.now;
+      this.deferred.push({ when: () => this.sim.time - t0 > 2.5, run: () => this.startWizard() });
+    } else {
+      const next = this.set.missions[this.missionIdx];
+      this.banner(`任務完成：${m.name} +${award.toLocaleString()}！下一個：${next.name}`, 'big', 3.5);
+    }
+  }
+
+  private startWizard() {
+    if (!this.set || this.gameOver) return;
+    this.wizardUntil = this.now + this.set.wizard.seconds;
+    this.ballSaveUntil = this.now + 12;
+    this.kickbackLit = true;
+    this.banner(`★ 終極任務：${this.set.wizard.name} ★ ${this.set.wizard.desc}`, 'big', 3.5);
+    this.cb.onSound('multiball');
+    this.sim.fx.push({ kind: 'shake', amount: 0.4 });
+  }
+
+  private endWizard() {
+    if (!this.set) return;
+    this.wizardUntil = 0;
+    const award = 250000 * this.round;
+    this.add(award);
+    this.stats.wizards += 1;
+    this.round += 1;
+    this.missionIdx = 0;
+    this.missionProgress = 0;
+    this.cb.onSound('jackpot');
+    this.banner(`終極任務結束 +${award.toLocaleString()}！第 ${this.round} 輪任務開始，目標加大`, 'big', 3.5);
   }
 
   private comboHit(): number {
     if (this.now < this.comboUntil) this.combo += 1;
     else this.combo = 1;
     this.comboUntil = this.now + 3.5;
+    this.stats.bestCombo = Math.max(this.stats.bestCombo, this.combo);
+    if (this.combo > 1) this.count('combo', this.combo);
     return this.combo;
   }
 
@@ -151,6 +299,7 @@ export class Rules implements SimHooks {
   bumper() {
     this.add(500);
     this.bonus += 50;
+    this.count('bumper');
   }
 
   sling() {
@@ -164,21 +313,21 @@ export class Rules implements SimHooks {
       this.add(10000);
       if (!this.multiball) {
         this.lockLit = true;
-        this.banner('三標全倒！鎖球亮起 ▶ 射左上方的洞', 'big');
+        this.banner('三標全倒！鎖球亮起 ▶ 射中央的洞', 'big');
       } else {
         this.banner('三標全倒 +10,000', 'info');
       }
       if (!this.kickbackLit) this.kickbackLit = true;
       this.cb.onSound('bank');
-      const sim = this.sim;
       const t0 = this.now;
-      const wait = () => sim.time - t0 > 1.4;
-      this.deferred.push({ when: wait, run: () => sim.resetBank(0) });
+      this.deferred.push({ when: () => this.sim.time - t0 > 1.4, run: () => this.sim.resetBank(0) });
+      this.count('bank');
     }
   }
 
   spinner() {
     this.add(150, false);
+    this.count('spinner');
   }
 
   rollover(id: string) {
@@ -191,8 +340,9 @@ export class Rules implements SimHooks {
       this.multiplier = Math.min(5, this.multiplier + 1);
       this.magnetReady = true;
       this.add(5000);
-      this.banner(`NEON 全亮！獎勵 ${this.multiplier}× · 磁鐵待命`, 'big');
+      this.banner(`通道全亮！獎勵 ${this.multiplier}× · 磁鐵待命`, 'big');
       this.cb.onSound('award');
+      this.count('lanes');
     }
   }
 
@@ -203,44 +353,51 @@ export class Rules implements SimHooks {
   rampMade(id: string) {
     const c = this.comboHit();
     this.bonus += 1000;
+    this.stats.ramps += 1;
+    this.count('ramp');
+    if (this.wizardActive) this.add(50000 / WIZARD_MULT);
     if (this.multiball) {
       this.jackpot(id === 'rampL' ? '左坡道' : '右坡道');
       return;
     }
-    const pts = 2500 * c;
-    this.add(pts);
-    this.banner(c > 1 ? `連擊 ×${c}！+${pts.toLocaleString()}` : `坡道 +${pts.toLocaleString()}`);
+    this.add(2500 * c);
+    if (c > 1) this.banner(`連擊 ×${c}！`);
   }
 
   orbit() {
     const c = this.comboHit();
+    this.count('orbit');
+    if (this.wizardActive) this.add(50000 / WIZARD_MULT);
     if (this.multiball) {
       this.jackpot('環形軌道');
       return;
     }
-    const pts = 2000 * c;
-    this.add(pts);
-    this.banner(c > 1 ? `軌道連擊 ×${c}！+${pts.toLocaleString()}` : `環形軌道 +${pts.toLocaleString()}`);
+    this.add(2000 * c);
+    if (c > 1) this.banner(`軌道連擊 ×${c}！`);
   }
 
   private jackpot(where: string) {
     this.jackpots += 1;
+    this.stats.jackpots += 1;
     this.add(this.jackpotValue);
     this.banner(`JACKPOT！${where} +${this.jackpotValue.toLocaleString()}`, 'big', 2.6);
     this.cb.onSound('jackpot');
     this.sim.fx.push({ kind: 'shake', amount: 0.3 });
     this.jackpotValue += 5000;
+    this.count('jackpot');
     if (this.jackpots % 3 === 0 && !this.superLit) {
       this.superLit = true;
-      this.banner('超級大獎亮起 ▶ 射左上方的洞', 'big', 2.6);
+      this.banner('超級大獎亮起 ▶ 射中央的洞', 'big', 2.6);
     }
   }
 
   saucer(): number | 'lock' {
+    this.count('saucer');
     if (this.multiball && this.superLit) {
       const v = this.jackpotValue * 4;
       this.add(v);
       this.superLit = false;
+      this.stats.jackpots += 1;
       this.banner(`SUPER JACKPOT！+${v.toLocaleString()}`, 'big', 3);
       this.cb.onSound('jackpot');
       this.sim.fx.push({ kind: 'shake', amount: 0.45 });
@@ -264,7 +421,7 @@ export class Rules implements SimHooks {
       return 'lock';
     }
     this.add(3000);
-    this.banner('鎖球洞 +3,000（先打倒右側三標才會亮）');
+    if (!this.wizardActive) this.banner('鎖球洞 +3,000（先打倒右側三標才會亮）');
     return 0.9;
   }
 
@@ -273,27 +430,30 @@ export class Rules implements SimHooks {
     this.locks = 0;
     this.jackpots = 0;
     this.superLit = false;
+    this.stats.multiballs += 1;
     this.banner('★ 三球齊發 MULTIBALL ★ 打坡道拿大獎！', 'big', 3.2);
     this.cb.onSound('multiball');
     this.sim.fx.push({ kind: 'shake', amount: 0.4 });
     this.sim.releaseLocked(3, 0.8);
     this.ballSaveUntil = this.now + MB_SAVE_SEC;
     this.ballSaveArmed = false;
+    this.count('multiball');
   }
 
   magnetArmed(): boolean {
-    return this.magnetReady;
+    return this.magnetReady || this.wizardActive;
   }
 
   magnetGrab() {
-    this.magnetReady = false;
+    if (!this.wizardActive) this.magnetReady = false;
     this.add(5000);
-    this.banner('磁鐵吸住！往上甩 +5,000');
+    this.count('magnet');
+    this.banner('磁鐵吸住！往上甩');
   }
 
   kickback(): boolean {
     if (!this.kickbackLit) return false;
-    this.kickbackLit = false;
+    this.kickbackLit = this.wizardActive;
     this.banner('出口回彈！（打倒三標可再亮）');
     return true;
   }
@@ -327,23 +487,25 @@ export class Rules implements SimHooks {
   }
 
   private endOfBall() {
-    const b = this.bonus * this.multiplier;
-    if (b > 0) this.add(b);
+    const raw = this.bonus;
+    const mult = this.multiplier;
+    const b = raw * mult;
+    this.wizardUntil = 0;
+    if (b > 0) this.add(b, false);
     this.bonus = 0;
     this.multiplier = 1;
     this.combo = 0;
     if (this.ball >= BALLS_PER_GAME) {
       this.gameOver = true;
       this.cb.onBanner(null);
-      this.cb.onGameOver(this.score);
+      this.cb.onGameOver(this.score, { ...this.stats });
       return;
     }
     this.ball += 1;
     this.cb.onBall(this.ball, BALLS_PER_GAME);
-    this.banner(`獎勵 ${b.toLocaleString()} 分`, 'info', 1.6);
-    // 稍等再放下一顆
+    this.banner(`第 ${this.ball - 1} 球結束 · 獎勵 ${raw.toLocaleString()} × ${mult} = ${b.toLocaleString()}`, 'big', 2.4);
     const t0 = this.now;
-    this.deferred.push({ when: () => this.sim.time - t0 > 1.2, run: () => this.serveNext() });
+    this.deferred.push({ when: () => this.sim.time - t0 > 2.4, run: () => this.serveNext() });
   }
 
   flipperPressed(side: 'left' | 'right') {
@@ -353,8 +515,6 @@ export class Rules implements SimHooks {
     else this.lanes = [l[3], l[0], l[1], l[2]];
   }
 
-  // 延後執行的事
-  deferred: Array<{ when: () => boolean; run: () => void }> = [];
   runDeferred() {
     for (let i = this.deferred.length - 1; i >= 0; i--) {
       if (this.deferred[i].when()) {

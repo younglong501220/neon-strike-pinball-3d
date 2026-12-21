@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import { gamePause } from './pauseControl';
 import { createEngine, type EngineController } from './game/engine';
-import type { RulesStatus } from './game/rules/Rules';
+import type { RulesStatus, GameMode, GameStats } from './game/rules/Rules';
+import { MISSIONS } from './game/rules/missions';
 import { TABLES } from './game/tables';
 
 function formatArcadeScore(val: number): string {
@@ -27,9 +28,13 @@ export default function App() {
     active: boolean;
     finalScore: number;
     isNewRecord: boolean;
+    stats?: GameStats;
   }>({ active: false, finalScore: 0, isNewRecord: false });
+  // 開場選模式
+  const [menuOpen, setMenuOpen] = useState(true);
+  const [mode, setMode] = useState<GameMode>('mission');
   const gameOverRef = useRef(false);
-  gameOverRef.current = gameOverState.active;
+  gameOverRef.current = gameOverState.active || menuOpen;
   const [isMuted, setIsMuted] = useState(false);
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [contextLost, setContextLost] = useState(false);
@@ -64,8 +69,8 @@ export default function App() {
         setBannerKind(kind);
       },
       onStatus: (st) => setStatus(st),
-      onGameOver: (active, finalScore, isNewRecord) => {
-        setGameOverState({ active, finalScore, isNewRecord });
+      onGameOver: (active, finalScore, isNewRecord, stats) => {
+        setGameOverState({ active, finalScore, isNewRecord, stats });
         if (!active) setBallsLeft(3);
       },
       onContextLost: (lost) => setContextLost(lost)
@@ -109,8 +114,17 @@ export default function App() {
   }, []);
 
   const handleRestart = () => {
+    if (menuOpen) return;
     engineRef.current?.restart();
   };
+
+  const startMode = (m: GameMode) => {
+    setMode(m);
+    setMenuOpen(false);
+    engineRef.current?.start(m);
+  };
+
+  const missionSet = MISSIONS[tableId];
 
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-[#060816] text-white select-none">
@@ -371,6 +385,82 @@ export default function App() {
         )}
       </div>
 
+      {/* 開場：選模式 */}
+      {menuOpen && !noWebGL && (
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-20 flex items-center justify-center bg-[#05040e]/80 p-4">
+          <div className="modal-scanlines w-full max-w-[480px] rounded-2xl border-[3px] border-[#ffbe0b] px-6 py-7 text-center shadow-[0_0_42px_rgba(255,0,128,0.45)]">
+            <h2 className="font-arcade-display text-[34px] leading-none font-bold tracking-[3px] text-[#ff2ec4] [text-shadow:0_0_10px_#ff009d,0_0_26px_rgba(255,0,157,0.8)]">
+              NEON STRIKE 3D
+            </h2>
+            <div className="mt-1 mb-5 text-sm font-bold tracking-[4px] text-[#9be7ff]">霓虹彈珠傳說 · {tableName}</div>
+            <div className="flex flex-col gap-3">
+              <button
+                type="button"
+                onClick={() => startMode('mission')}
+                className="cursor-pointer rounded-xl border-2 border-[#ffbe0b] bg-[#ffbe0b]/15 px-4 py-3 text-left transition-colors hover:bg-[#ffbe0b]/25"
+              >
+                <div className="text-base font-extrabold text-[#ffe066]">任務模式</div>
+                <div className="mt-1 text-xs text-slate-300">
+                  依序完成 {missionSet?.missions.length ?? 5} 個任務，全部完成進入終極任務「{missionSet?.wizard.name}」。
+                </div>
+                {missionSet && (
+                  <ol className="mt-2 grid grid-cols-1 gap-0.5 text-[11px] text-slate-400 sm:grid-cols-2">
+                    {missionSet.missions.map((m, i) => (
+                      <li key={m.name}>
+                        {i + 1}. {m.name}
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => startMode('classic')}
+                className="cursor-pointer rounded-xl border-2 border-[#00f5d4]/70 bg-[#00f5d4]/10 px-4 py-3 text-left transition-colors hover:bg-[#00f5d4]/20"
+              >
+                <div className="text-base font-extrabold text-[#b8fff5]">經典模式</div>
+                <div className="mt-1 text-xs text-slate-300">沒有任務，3 顆球單純拚最高分。</div>
+              </button>
+            </div>
+            <div className="mt-4 text-[11px] text-slate-400">A／D 左右擋板 · 按住 S 或空白鍵蓄力發射 · P 暫停</div>
+          </div>
+        </div>
+      )}
+
+      {/* 任務面板 */}
+      {status && !status.gameOver && !menuOpen && (status.mission || status.wizard) && (
+        <div className="pointer-events-none fixed top-[146px] right-3 z-10 w-[230px] rounded-lg border border-[#ffbe0b]/60 bg-[#0c0a1a]/88 p-2.5 text-left shadow-[0_0_18px_rgba(255,190,11,0.25)] max-sm:top-[118px] max-sm:right-1.5 max-sm:w-[170px] max-sm:p-2">
+          {status.wizard ? (
+            <>
+              <div className="text-[11px] font-extrabold tracking-[2px] text-[#ff8ae2]">★ 終極任務</div>
+              <div className="text-[15px] font-extrabold text-[#fff3b0] max-sm:text-[13px]">{status.wizard.name}</div>
+              <div className="mt-0.5 text-[11px] text-slate-300 max-sm:text-[10px]">{status.wizard.desc}</div>
+              <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-white/10">
+                <div className="h-full rounded-full bg-gradient-to-r from-[#ff2ec4] to-[#ffbe0b]" style={{ width: `${(status.wizard.left / 45) * 100}%` }} />
+              </div>
+              <div className="mt-0.5 text-right text-[11px] font-bold text-[#ffe066]">剩 {Math.ceil(status.wizard.left)} 秒</div>
+            </>
+          ) : status.mission ? (
+            <>
+              <div className="flex items-center justify-between text-[11px] font-extrabold tracking-[1px] text-[#ffd166]">
+                <span>任務 {status.mission.index + 1}／{status.mission.total}{status.mission.round > 1 ? ` · 第 ${status.mission.round} 輪` : ''}</span>
+                <span className="flex gap-1">
+                  {status.mission.done.map((d, i) => (
+                    <span key={i} className={`inline-block h-2 w-2 rounded-full ${d ? 'bg-[#7cff6b]' : i === status.mission!.index ? 'bg-[#ffbe0b]' : 'bg-white/20'}`} />
+                  ))}
+                </span>
+              </div>
+              <div className="text-[15px] font-extrabold text-white max-sm:text-[13px]">{status.mission.name}</div>
+              <div className="mt-0.5 text-[11px] text-slate-300 max-sm:text-[10px]">{status.mission.desc}</div>
+              <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-white/10">
+                <div className="h-full rounded-full bg-gradient-to-r from-[#00f5d4] to-[#7cff6b]" style={{ width: `${Math.min(100, (status.mission.progress / status.mission.count) * 100)}%` }} />
+              </div>
+              <div className="mt-0.5 text-right text-[11px] font-bold text-[#b8fff5]">{status.mission.progress}／{status.mission.count}</div>
+            </>
+          ) : null}
+        </div>
+      )}
+
       {/* Game Over Retro Arcade Modal */}
       {gameOverState.active && (
         <div
@@ -399,13 +489,44 @@ export default function App() {
               </div>
             )}
 
-            <div>
+            {gameOverState.stats && (
+              <div className="mb-5 grid grid-cols-2 gap-x-4 gap-y-1 text-left text-[13px] text-slate-200">
+                {mode === 'mission' && (
+                  <>
+                    <span className="text-slate-400">完成任務</span>
+                    <span className="font-bold text-[#7cff6b]">{gameOverState.stats.missionsDone} 個</span>
+                    <span className="text-slate-400">終極任務</span>
+                    <span className="font-bold text-[#ff8ae2]">{gameOverState.stats.wizards} 次</span>
+                  </>
+                )}
+                <span className="text-slate-400">坡道</span>
+                <span className="font-bold">{gameOverState.stats.ramps} 次</span>
+                <span className="text-slate-400">最高連擊</span>
+                <span className="font-bold">×{gameOverState.stats.bestCombo}</span>
+                <span className="text-slate-400">多球</span>
+                <span className="font-bold">{gameOverState.stats.multiballs} 次</span>
+                <span className="text-slate-400">大獎</span>
+                <span className="font-bold">{gameOverState.stats.jackpots} 次</span>
+              </div>
+            )}
+
+            <div className="flex flex-col items-center gap-2.5">
               <button
                 type="button"
                 onClick={handleRestart}
                 className="cursor-pointer rounded-full border-2 border-[#fff3b0] bg-gradient-to-r from-[#ffbe0b] to-[#fb5607] px-8 py-3.5 text-sm font-extrabold tracking-[2px] text-[#160900] shadow-[0_0_24px_rgba(255,190,11,0.7)] transition-transform duration-150 hover:-translate-y-0.5 hover:scale-105 hover:shadow-[0_0_34px_rgba(255,190,11,0.95)] active:scale-95"
               >
-                INSERT COIN · 重新開始
+                INSERT COIN · 再玩一次（{mode === 'mission' ? '任務模式' : '經典模式'}）
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setGameOverState({ active: false, finalScore: 0, isNewRecord: false });
+                  setMenuOpen(true);
+                }}
+                className="cursor-pointer rounded-full border border-white/30 px-5 py-2 text-xs font-bold text-slate-200 hover:border-[#00f5d4] hover:text-[#00f5d4]"
+              >
+                換模式
               </button>
             </div>
           </div>

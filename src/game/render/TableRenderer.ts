@@ -45,6 +45,7 @@ export class TableRenderer {
   private plunger = new THREE.Group();
   private kickPiston: THREE.Mesh | null = null;
   private sparks: Spark[] = [];
+  private popups: Array<{ sprite: THREE.Sprite; canvas: HTMLCanvasElement; tex: THREE.CanvasTexture; life: number }> = [];
   private textures: THREE.Texture[] = [];
   private t = 0;
   private tmpV = new THREE.Vector3();
@@ -114,6 +115,44 @@ export class TableRenderer {
     this.buildPlunger();
     this.buildBalls();
     this.buildSparks();
+    this.buildPopups();
+  }
+
+  private buildPopups() {
+    for (let i = 0; i < 10; i++) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 512;
+      canvas.height = 128;
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      this.textures.push(tex);
+      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false }));
+      sprite.scale.set(3.2, 0.8, 1);
+      sprite.visible = false;
+      sprite.renderOrder = 10;
+      this.scene.add(sprite);
+      this.popups.push({ sprite, canvas, tex, life: 0 });
+    }
+  }
+
+  private showPopup(x: number, z: number, text: string, color: number) {
+    const p = this.popups.find((q) => q.life <= 0) ?? this.popups.reduce((a, b) => (a.life < b.life ? a : b));
+    const ctx = p.canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, 512, 128);
+    ctx.font = 'bold 84px "Chakra Petch", Impact, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = 'rgba(10, 4, 24, 0.9)';
+    ctx.strokeText(text, 256, 66);
+    ctx.fillStyle = '#' + color.toString(16).padStart(6, '0');
+    ctx.fillText(text, 256, 66);
+    p.tex.needsUpdate = true;
+    p.sprite.position.set(Math.max(-4.5, Math.min(3.5, x)), 1.8, z);
+    p.sprite.visible = true;
+    (p.sprite.material as THREE.SpriteMaterial).opacity = 1;
+    p.life = 1.1;
   }
 
   // ---------------------------------------------------------------- 建構
@@ -548,7 +587,8 @@ export class TableRenderer {
 
   // ---------------------------------------------------------------- 每幀更新
   handleFx(fx: FxEvent) {
-    if (fx.kind === 'spark') this.spawnSparks(fx.x ?? 0, fx.z ?? 0, fx.nx ?? 0, fx.nz ?? -1, fx.color ?? 0xffffff);
+    if (fx.kind === 'popup') this.showPopup(fx.x ?? 0, fx.z ?? 0, fx.name ?? '', fx.color ?? 0xffd166);
+    else if (fx.kind === 'spark') this.spawnSparks(fx.x ?? 0, fx.z ?? 0, fx.nx ?? 0, fx.nz ?? -1, fx.color ?? 0xffffff);
     else if (fx.kind === 'shake') this.shake = Math.max(this.shake, fx.amount ?? 0.1);
   }
 
@@ -659,10 +699,26 @@ export class TableRenderer {
     this.setInsert(ins.get('magnet-light'), st.magnetArmed ? blink(2) : 0.05);
     this.setInsert(ins.get('bank-light'), !st.lockLit && !st.multiball ? blink(1.5) : 0.1);
     this.lanes.forEach((l, i) => this.setInsert(l, st.lanes[i] ? 1 : 0.08));
+    if (st.wizard) {
+      // 終極任務：全部燈號輪流閃
+      let k = 0;
+      for (const obj of this.inserts.values()) this.setInsert(obj, Math.sin(t * 12 + k++ * 0.7) > 0 ? 1 : 0.2);
+      this.lanes.forEach((l, i) => this.setInsert(l, Math.sin(t * 12 + i) > 0 ? 1 : 0.2));
+      this.rampGlow.forEach((m) => (m.emissiveIntensity = 0.4 + 0.6 * blink(6)));
+    }
 
     this.gateMat.opacity = sim.gateClosed ? 0.7 : 0.16;
     const pz = PLUNGER_REST_Z + sim.plungerCharge * 1.35;
     this.plunger.position.z += (pz - this.plunger.position.z) * Math.min(1, dt * 22);
+
+    // 得分數字往上飄
+    for (const p of this.popups) {
+      if (p.life <= 0) continue;
+      p.life -= dt;
+      p.sprite.position.y += dt * 1.6;
+      (p.sprite.material as THREE.SpriteMaterial).opacity = Math.min(1, p.life * 2.5);
+      if (p.life <= 0) p.sprite.visible = false;
+    }
 
     // 火花
     for (const p of this.sparks) {

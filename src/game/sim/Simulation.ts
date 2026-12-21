@@ -55,7 +55,7 @@ export interface DropTargetState {
 }
 
 export interface FxEvent {
-  kind: 'spark' | 'shake' | 'sound' | 'flash';
+  kind: 'spark' | 'shake' | 'sound' | 'flash' | 'popup';
   x?: number;
   z?: number;
   nx?: number;
@@ -104,6 +104,9 @@ export class Simulation {
   charging = false;
   gateClosed = false;
   time = 0;
+  /** 最近一次觸發事件的位置（規則用來顯示得分） */
+  hx = 0;
+  hz = 0;
   hooks: SimHooks;
 
   private ballMat = new CANNON.Material('ball');
@@ -474,6 +477,8 @@ export class Simulation {
       this.fx.push({ kind: 'spark', x: bd.x + nx * bd.r, z: bd.z + nz * bd.r, nx, nz, color: bd.neon });
       this.fx.push({ kind: 'shake', amount: 0.14 });
       this.fx.push({ kind: 'sound', name: 'bumper' });
+      this.hx = bd.x;
+      this.hz = bd.z;
       this.hooks.bumper(bd.id);
     }
     // 彈弓
@@ -487,6 +492,8 @@ export class Simulation {
       this.slingFlash[idx] = 1;
       this.fx.push({ kind: 'spark', x: ball.body.position.x, z: ball.body.position.z, nx: s.n[0], nz: s.n[1], color: 0xffffff });
       this.fx.push({ kind: 'sound', name: 'sling' });
+      this.hx = ball.body.position.x;
+      this.hz = ball.body.position.z;
       this.hooks.sling(s.id);
     }
     // 標靶倒下
@@ -497,6 +504,8 @@ export class Simulation {
       const allDown = this.drops[bank].every((d) => d.down);
       this.fx.push({ kind: 'sound', name: 'drop' });
       this.fx.push({ kind: 'spark', x: t.x, z: t.z, nx: -1, nz: 0, color: 0xff7b00 });
+      this.hx = t.x - 0.8;
+      this.hz = t.z;
       this.hooks.dropTarget(this.def.dropBanks[bank].id, idx, allDown);
     }
 
@@ -520,6 +529,8 @@ export class Simulation {
       if (half > this.spinnerHalf[i]) {
         this.spinnerHalf[i] = half;
         this.fx.push({ kind: 'sound', name: 'spin' });
+        this.hx = this.def.spinners[i].x;
+        this.hz = this.def.spinners[i].z;
         this.hooks.spinner(this.def.spinners[i].id);
       }
     }
@@ -585,6 +596,8 @@ export class Simulation {
         ball.holdStart = [p.x, p.z];
         ball.holdT = 0;
         this.fx.push({ kind: 'sound', name: 'saucer' });
+        this.hx = s.x;
+        this.hz = s.z;
         const r = this.hooks.saucer(s.id);
         if (r === 'lock') {
           this.lockBall(ball);
@@ -608,6 +621,8 @@ export class Simulation {
         ball.holdStart = [p.x, p.z];
         this.magnetActive[i] = 1;
         this.fx.push({ kind: 'sound', name: 'magnet' });
+        this.hx = m.x;
+        this.hz = m.z;
         this.hooks.magnetGrab(m.id);
         return;
       }
@@ -616,6 +631,8 @@ export class Simulation {
     // 出口回彈
     for (const k of this.def.kickbacks) {
       if (p.x > k.x0 && p.x < k.x1 && p.z > k.z0 && p.z < k.z1 && v.z > 0 && this.cd(ball, k.id, 1)) {
+        this.hx = k.px;
+        this.hz = k.z0;
         if (this.hooks.kickback(k.id)) {
           p.x = k.px;
           v.set(0.25, 0, -33);
@@ -630,6 +647,8 @@ export class Simulation {
     for (const r of this.def.rollovers) {
       if (Math.hypot(p.x - r.x, p.z - r.z) < 0.45 && this.cd(ball, r.id, 0.8)) {
         this.fx.push({ kind: 'sound', name: 'rollover' });
+        this.hx = r.x;
+        this.hz = r.z;
         this.hooks.rollover(r.id);
       }
     }
@@ -645,6 +664,8 @@ export class Simulation {
     // 環形軌道
     for (const o of this.def.orbits) {
       if (p.z < o.zMax && p.x > o.x0 && p.x < o.x1 && ball.age > 1.8 && this.cd(ball, o.id, 1.5)) {
+        this.hx = p.x;
+        this.hz = p.z + 1.5;
         this.hooks.orbit(o.id);
       }
     }
@@ -694,6 +715,8 @@ export class Simulation {
         ball.state = 'play';
         this.addToWorld(ball);
         this.fx.push({ kind: 'sound', name: 'rampOut' });
+        this.hx = this.def.ramps[ball.mechIdx].entry.x;
+        this.hz = this.def.ramps[ball.mechIdx].entry.z + 1;
         this.hooks.rampMade(this.def.ramps[ball.mechIdx].id);
       }
       return;
