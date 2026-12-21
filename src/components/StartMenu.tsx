@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
-import { BookOpen, Music, Trophy } from 'lucide-react';
+import { BookOpen, Settings, Trophy } from 'lucide-react';
 import { TABLES } from '../game/tables';
 import { MISSIONS } from '../game/rules/missions';
 import type { GameMode } from '../game/rules/Rules';
 import { readHighScore } from '../game/progress';
 import { SAVE_PREFIX } from '../game/engine';
 import { tableThumbnail } from '../game/render/thumbnail';
-import MusicPanel from './MusicPanel';
+import SettingsPanel, { InstallButton } from './SettingsPanel';
+import type { QualityLevel, QualityPref } from '../game/quality';
 
 interface Props {
   tableId: string;
@@ -15,11 +16,14 @@ interface Props {
   onStart: (mode: GameMode) => void;
   onGuide: () => void;
   onRecords: () => void;
+  quality: QualityPref;
+  level: QualityLevel | null;
+  onQuality: (q: QualityPref) => void;
 }
 
 const hex = (n: number) => '#' + n.toString(16).padStart(6, '0');
 
-export default function StartMenu({ tableId, lastMode, onPickTable, onStart, onGuide, onRecords }: Props) {
+export default function StartMenu({ tableId, lastMode, onPickTable, onStart, onGuide, onRecords, quality, level, onQuality }: Props) {
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [showMusic, setShowMusic] = useState(false);
 
@@ -75,12 +79,13 @@ export default function StartMenu({ tableId, lastMode, onPickTable, onStart, onG
             onClick={() => setShowMusic((v) => !v)}
             className={`flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${showMusic ? 'border-[#ff2ec4] bg-[#ff2ec4]/20 text-white' : 'border-[#ff2ec4]/60 text-[#ffb3e6] hover:bg-[#ff2ec4]/15'}`}
           >
-            <Music className="h-3.5 w-3.5" /> 音樂
+            <Settings className="h-3.5 w-3.5" /> 音樂與畫質
           </button>
+          <InstallButton className="flex cursor-pointer items-center gap-1.5 rounded-full border border-white/30 px-3 py-1 text-xs font-bold text-slate-200 hover:bg-white/10" />
         </div>
         {showMusic && (
           <div className="mx-auto mb-3 max-w-[420px] rounded-lg border border-[#ff2ec4]/40 bg-black/40 p-2.5">
-            <MusicPanel />
+            <SettingsPanel quality={quality} level={level} onQuality={onQuality} />
           </div>
         )}
 

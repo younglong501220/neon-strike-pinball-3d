@@ -33,9 +33,9 @@ export default function GuideModal({ onClose }: { onClose: () => void }) {
         </div>
 
         <Section title="操作">
-          <Row k="左擋板">A 或 ← 鍵；手機按畫面下方「左擋板」</Row>
-          <Row k="右擋板">D 或 → 鍵；手機按「右擋板」</Row>
-          <Row k="發射">按住 S、↓ 或空白鍵蓄力，放開就發射；按越久越用力</Row>
+          <Row k="左擋板">A 或 ← 鍵；手機或平板按畫面左半邊任何地方</Row>
+          <Row k="右擋板">D 或 → 鍵；手機或平板按畫面右半邊任何地方</Row>
+          <Row k="發射">按住 S、↓ 或空白鍵蓄力，放開就發射；手機按住下方的發射鈕。按越久越用力</Row>
           <Row k="暫停">P 或 Esc，或按右上角暫停鈕</Row>
           <Row k="收起按鈕列">H 鍵</Row>
         </Section>
@@ -67,6 +67,10 @@ export default function GuideModal({ onClose }: { onClose: () => void }) {
 
         <Section title="八張檯面">
           <p>每張檯面的佈置、機關和音樂都不一樣。極光冰原比較滑，蒸汽工廠左右兩邊都有出口回彈。有些檯面在左上或右上多一支小擋板，按同一邊的鍵會一起動。</p>
+        </Section>
+
+        <Section title="手機與畫質">
+          <p>直放、橫放都能玩，兩手可以同時按左右兩邊。設定裡可以選畫質：自動會先用合適的畫質，太卡就自動降低；也可以自己選高、中、低。選單上的「加到主畫面」可以把遊戲放到手機桌面，打開就是全螢幕。</p>
         </Section>
 
         <Section title="存檔">

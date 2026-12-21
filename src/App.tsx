@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, Music, RotateCcw, Volume2, VolumeX } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ChevronDown, ChevronUp, RotateCcw, Settings, Volume2, VolumeX } from 'lucide-react';
 import { gamePause } from './pauseControl';
-import { createEngine, SAVE_PREFIX, type EngineController } from './game/engine';
+import { createEngine, SAVE_PREFIX, type EngineController, type ViewInsets } from './game/engine';
+import { isTouchDevice, loadQualityPref, QUALITY_NAME, type QualityLevel, type QualityPref } from './game/quality';
 import type { RulesStatus, GameMode, GameStats } from './game/rules/Rules';
 import { TABLES } from './game/tables';
 import { music } from './game/music';
@@ -9,7 +10,7 @@ import { recordGame, type Achievement } from './game/progress';
 import StartMenu from './components/StartMenu';
 import GuideModal from './components/GuideModal';
 import RecordsModal from './components/RecordsModal';
-import MusicPanel from './components/MusicPanel';
+import SettingsPanel from './components/SettingsPanel';
 
 function loadPref(key: string): string | null {
   try {
@@ -29,6 +30,16 @@ function savePref(key: string, value: string) {
 
 function formatArcadeScore(val: number): string {
   return String(val).padStart(8, '0');
+}
+
+type Layout = 'desktop' | 'portrait' | 'landscape';
+
+function computeLayout(touch: boolean): Layout {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  if (h <= 500 && w > h) return 'landscape';
+  if (w < 640 || (touch && h > w)) return 'portrait';
+  return 'desktop';
 }
 
 export default function App() {
@@ -72,6 +83,23 @@ export default function App() {
   const [guideOpen, setGuideOpen] = useState(false);
   const [recordsOpen, setRecordsOpen] = useState(false);
   const [musicOpen, setMusicOpen] = useState(false);
+  const [touch] = useState(() => isTouchDevice());
+  const [layout, setLayout] = useState<Layout>(() => computeLayout(isTouchDevice()));
+  const [quality, setQuality] = useState<QualityPref>(() => loadQualityPref());
+  const [qualityLevel, setQualityLevel] = useState<QualityLevel | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const headerRef = useRef<HTMLElement | null>(null);
+  const stripRef = useRef<HTMLDivElement | null>(null);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const [headerScale, setHeaderScale] = useState(1);
+  const [stripTop, setStripTop] = useState(100);
+  const [insets, setInsets] = useState<ViewInsets>({ top: 100, bottom: 70, left: 0, right: 0 });
+  const insetsRef = useRef(insets);
+  insetsRef.current = insets;
+  const [leftDown, setLeftDown] = useState(false);
+  const [rightDown, setRightDown] = useState(false);
+  const zoneTouches = useRef(new Map<number, 'left' | 'right'>());
   const [isMuted, setIsMuted] = useState(() => loadPref('sfx-muted') === '1');
   const isMutedRef = useRef(false);
   isMutedRef.current = isMuted;
@@ -116,7 +144,15 @@ export default function App() {
         setGameOverState({ active, finalScore, isNewRecord, stats, fresh });
         if (!active) setBallsLeft(3);
       },
-      onContextLost: (lost) => setContextLost(lost)
+      onContextLost: (lost) => setContextLost(lost),
+      onQuality: (lvl, autoDropped) => {
+        setQualityLevel(lvl);
+        if (autoDropped) {
+          setToast(`畫面有點卡，已自動把畫質降到「${QUALITY_NAME[lvl]}」`);
+          if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+          toastTimerRef.current = window.setTimeout(() => setToast(null), 3500);
+        }
+      }
     });
     } catch (err) {
       console.error(err);
@@ -125,6 +161,7 @@ export default function App() {
     }
 
     controller.setMuted(isMutedRef.current);
+    controller.setInsets(insetsRef.current);
     engineRef.current = controller;
 
     // 暫停鈕、P／Esc、切換分頁自動暫停（遊戲結束畫面時不顯示）
@@ -147,6 +184,102 @@ export default function App() {
     engineRef.current?.setMuted(isMuted);
     savePref('sfx-muted', isMuted ? '1' : '0');
   }, [isMuted]);
+
+  // 版面：電腦／手機直放／手機橫放
+  useEffect(() => {
+    const onResize = () => setLayout(computeLayout(touch));
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+    };
+  }, [touch]);
+
+  const statusReady = !!status && !status.gameOver;
+  const hasMissionRow = !!status && (!!status.mission || !!status.wizard);
+
+  // 選單或結算時放開所有觸控
+  useEffect(() => {
+    if (menuOpen || gameOverState.active) {
+      zoneTouches.current.clear();
+      setLeftDown(false);
+      setRightDown(false);
+    }
+  }, [menuOpen, gameOverState.active]);
+
+  // 量出上方計分板和下方按鈕佔多少，鏡頭只對準剩下的地方
+  const measure = useCallback(() => {
+    const hdr = headerRef.current;
+    if (!hdr) return;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const natural = hdr.offsetWidth || 520;
+    const maxScale = layout === 'landscape' ? 0.62 : 1;
+    const sc = Math.min(maxScale, (vw - 12) / natural);
+    setHeaderScale((prev) => (Math.abs(prev - sc) > 0.005 ? sc : prev));
+    const hr = hdr.getBoundingClientRect();
+    let top = hr.bottom + 6;
+    if (layout === 'portrait') {
+      setStripTop(Math.round(hr.bottom + 4));
+      const st = stripRef.current?.getBoundingClientRect();
+      if (st && st.height > 0) top = st.bottom + 4;
+    }
+    let bottom = 0;
+    const br = bottomRef.current?.getBoundingClientRect();
+    if (br && br.height > 0 && layout !== 'landscape') bottom = Math.max(0, vh - br.top + 4);
+    const next = { top: Math.round(top), bottom: Math.round(bottom), left: 0, right: 0 };
+    setInsets((prev) => (prev.top === next.top && prev.bottom === next.bottom ? prev : next));
+  }, [layout]);
+
+  useLayoutEffect(() => {
+    measure();
+    const ro = new ResizeObserver(() => measure());
+    [headerRef.current, stripRef.current, bottomRef.current].forEach((el) => el && ro.observe(el));
+    window.addEventListener('resize', measure);
+    const t = window.setTimeout(measure, 300);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', measure);
+      window.clearTimeout(t);
+    };
+  }, [measure, dockCollapsed, menuOpen, headerScale, statusReady, hasMissionRow]);
+
+  useEffect(() => {
+    engineRef.current?.setInsets(insets);
+  }, [insets]);
+
+  const changeQuality = (q: QualityPref) => {
+    setQuality(q);
+    engineRef.current?.setQuality(q);
+  };
+
+  // 觸控：按畫面左半邊動左擋板、右半邊動右擋板（可以兩手同時按）
+  const syncZones = () => {
+    const sides = new Set(zoneTouches.current.values());
+    const l = sides.has('left');
+    const r = sides.has('right');
+    setLeftDown(l);
+    setRightDown(r);
+    engineRef.current?.setLeftFlipper(l);
+    engineRef.current?.setRightFlipper(r);
+  };
+  const zoneDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && !touch) return;
+    e.preventDefault();
+    zoneTouches.current.set(e.pointerId, e.clientX < window.innerWidth / 2 ? 'left' : 'right');
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // 不支援就算了
+    }
+    syncZones();
+  };
+  const zoneUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!zoneTouches.current.has(e.pointerId)) return;
+    zoneTouches.current.delete(e.pointerId);
+    syncZones();
+  };
 
   // 背景音樂跟著畫面走：選單和結算放標題曲，遊戲中放檯面曲，多球或終極任務換多球曲
   const intense = !!status && !status.gameOver && (status.multiball || !!status.wizard);
@@ -190,6 +323,18 @@ export default function App() {
       {/* Isolated WebGL Viewport Container */}
       <div ref={canvasMountRef} className="fixed inset-0 w-full h-full" />
 
+      {/* 觸控區：左半邊左擋板、右半邊右擋板 */}
+      {!menuOpen && !gameOverState.active && (
+        <div
+          className="fixed inset-0 z-[5] touch-none"
+          onPointerDown={zoneDown}
+          onPointerUp={zoneUp}
+          onPointerCancel={zoneUp}
+          onLostPointerCapture={zoneUp}
+          onContextMenu={(e) => e.preventDefault()}
+        />
+      )}
+
       {noWebGL && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#060816] p-6 text-center">
           <div className="max-w-sm rounded-xl border-2 border-[#ffbe0b] bg-[#140d28] p-6">
@@ -222,8 +367,10 @@ export default function App() {
 
       {/* Retro American Backglass Marquee HUD */}
       <header
+        ref={headerRef}
         aria-label="Arcade Scoreboard"
-        className="pointer-events-none fixed top-3 left-1/2 z-10 flex -translate-x-1/2 items-stretch overflow-hidden rounded-xl border-[3px] border-[#ffbe0b] backglass-scanlines shadow-[0_0_0_2px_#2b1200,0_0_26px_rgba(255,190,11,0.42),0_0_48px_rgba(255,0,128,0.25)] max-sm:origin-top max-sm:scale-[0.76]"
+        style={{ scale: String(headerScale), transformOrigin: 'top center', top: layout === 'desktop' ? 12 : 'max(4px, env(safe-area-inset-top))' }}
+        className="pointer-events-none fixed left-1/2 z-10 flex -translate-x-1/2 items-stretch overflow-hidden rounded-xl border-[3px] border-[#ffbe0b] backglass-scanlines shadow-[0_0_0_2px_#2b1200,0_0_26px_rgba(255,190,11,0.42),0_0_48px_rgba(255,0,128,0.25)]"
       >
         {/* Rivet Accents */}
         <span
@@ -309,18 +456,65 @@ export default function App() {
 
       {/* 訊息列：一般訊息小字、重要事件大字 */}
       <div
-        className={`pointer-events-none fixed left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-md border text-center font-extrabold transition-opacity duration-200 ${
+        style={{ top: insets.top + 2 }}
+        className={`pointer-events-none fixed left-1/2 z-10 max-w-[96vw] -translate-x-1/2 truncate rounded-md border text-center font-extrabold transition-opacity duration-200 ${
           bannerKind === 'big'
-            ? 'top-[104px] border-[#ff2ec4] bg-[#2a0830]/92 px-5 py-1.5 text-[17px] tracking-[1.5px] text-[#fff3b0] shadow-[0_0_24px_rgba(255,46,196,0.55)] max-sm:top-[86px] max-sm:text-[14px]'
-            : 'top-[104px] border-[#ffbe0b]/60 bg-[#180a20]/90 px-4 py-1 text-[13px] tracking-[1px] text-[#ffe066] shadow-[0_0_16px_rgba(255,145,0,0.3)] max-sm:top-[86px] max-sm:text-[12px]'
+            ? 'border-[#ff2ec4] bg-[#2a0830]/92 px-5 py-1.5 text-[17px] tracking-[1.5px] text-[#fff3b0] shadow-[0_0_24px_rgba(255,46,196,0.55)] max-sm:text-[14px]'
+            : 'border-[#ffbe0b]/60 bg-[#180a20]/90 px-4 py-1 text-[13px] tracking-[1px] text-[#ffe066] shadow-[0_0_16px_rgba(255,145,0,0.3)] max-sm:text-[12px]'
         } ${bannerText ? 'opacity-100' : 'opacity-0'}`}
       >
         {bannerText ?? ''}
       </div>
 
+      {/* 自動降畫質的提示 */}
+      {toast && (
+        <div style={{ top: insets.top + 40 }} className="pointer-events-none fixed left-1/2 z-10 max-w-[94vw] -translate-x-1/2 rounded-md border border-[#00f5d4]/60 bg-[#06141a]/92 px-3 py-1 text-center text-[12px] font-bold text-[#b8fff5]">
+          {toast}
+        </div>
+      )}
+
+      {/* 手機直放：任務和狀態縮成計分板下方一條 */}
+      {layout === 'portrait' && status && !status.gameOver && !menuOpen && (
+        <div ref={stripRef} style={{ top: stripTop }} className="pointer-events-none fixed inset-x-1.5 z-10 flex flex-col gap-1 pr-[60px]">
+          {(status.mission || status.wizard) && (
+            <div className="flex items-center gap-2 rounded-md border border-[#ffbe0b]/50 bg-[#0c0a1a]/88 px-2 py-1 text-[11px]">
+              {status.wizard ? (
+                <>
+                  <span className="shrink-0 font-extrabold text-[#ff8ae2]">★ {status.wizard.name}</span>
+                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/10">
+                    <div className="h-full rounded-full bg-gradient-to-r from-[#ff2ec4] to-[#ffbe0b]" style={{ width: `${(status.wizard.left / 45) * 100}%` }} />
+                  </div>
+                  <span className="shrink-0 font-bold text-[#ffe066]">{Math.ceil(status.wizard.left)} 秒</span>
+                </>
+              ) : status.mission ? (
+                <>
+                  <span className="shrink-0 font-extrabold text-[#ffd166]">任務 {status.mission.index + 1}／{status.mission.total}</span>
+                  <span className="truncate font-bold text-white">{status.mission.name}</span>
+                  <div className="h-1.5 min-w-[40px] flex-1 overflow-hidden rounded-full bg-white/10">
+                    <div className="h-full rounded-full bg-gradient-to-r from-[#00f5d4] to-[#7cff6b]" style={{ width: `${Math.min(100, (status.mission.progress / status.mission.count) * 100)}%` }} />
+                  </div>
+                  <span className="shrink-0 font-bold text-[#b8fff5]">{status.mission.progress}／{status.mission.count}</span>
+                </>
+              ) : null}
+            </div>
+          )}
+          <div className="flex h-[19px] flex-nowrap gap-1 overflow-hidden whitespace-nowrap text-[10px] font-bold">
+            <span className="rounded border border-[#ffd166]/50 bg-black/60 px-1.5 py-0.5 text-[#ffd166]">獎勵 {status.multiplier}×</span>
+            <span className={`rounded border bg-black/60 px-1.5 py-0.5 ${status.lockLit ? 'border-[#7cff6b] text-[#7cff6b]' : 'border-white/20 text-slate-300'}`}>
+              鎖球 {'●'.repeat(status.locks)}{'○'.repeat(Math.max(0, 3 - status.locks))}
+            </span>
+            {status.kickbackLit && <span className="rounded border border-[#00f5d4] bg-black/60 px-1.5 py-0.5 text-[#00f5d4]">回彈</span>}
+            {status.ballSave > 0 && <span className="rounded border border-[#00f5d4] bg-[#00f5d4]/15 px-1.5 py-0.5 text-[#b8fff5]">救球 {Math.ceil(status.ballSave)}</span>}
+            {status.magnetArmed && <span className="rounded border border-[#ff6bff] bg-black/60 px-1.5 py-0.5 text-[#ffb3ff]">磁鐵</span>}
+            {status.multiball && <span className="rounded border border-[#ff2ec4] bg-[#ff2ec4]/20 px-1.5 py-0.5 text-[#ffd1f2]">多球 {status.superLit ? '超級亮' : ''}</span>}
+            {status.combo > 1 && <span className="rounded border border-[#ffbe0b] bg-black/60 px-1.5 py-0.5 text-[#ffe066]">連擊 ×{status.combo}</span>}
+          </div>
+        </div>
+      )}
+
       {/* 狀態燈：倍數、鎖球、回彈、救球、多球 */}
-      {status && !status.gameOver && (
-        <div className="pointer-events-none fixed top-[146px] left-3 z-10 flex flex-col gap-1 text-[11px] font-bold max-sm:top-[118px] max-sm:left-1.5 max-sm:text-[10px]">
+      {layout !== 'portrait' && status && !status.gameOver && (
+        <div style={{ top: layout === 'landscape' ? 8 : insets.top + 40, left: layout === 'landscape' ? 'max(12px, env(safe-area-inset-left))' : 12 }} className={`pointer-events-none fixed z-10 flex flex-col gap-1 font-bold ${layout === 'landscape' ? 'text-[10px]' : 'text-[11px]'}`}>
           <span className="rounded border border-[#ffd166]/50 bg-black/60 px-2 py-0.5 text-[#ffd166]">獎勵 {status.multiplier}×</span>
           <span className={`rounded border bg-black/60 px-2 py-0.5 ${status.lockLit ? 'border-[#7cff6b] text-[#7cff6b]' : 'border-white/20 text-slate-300'}`}>
             鎖球 {'●'.repeat(status.locks)}{'○'.repeat(Math.max(0, 3 - status.locks))}{status.lockLit ? ' 亮' : ''}
@@ -341,6 +535,8 @@ export default function App() {
         </div>
       )}
 
+      {!touch && (
+        <>
       {/* Plunger Power Meter */}
       <div className="pointer-events-none fixed right-6 bottom-24 z-10 flex flex-col items-center gap-2 max-sm:right-3 max-sm:bottom-24">
         <div className="text-[10px] font-extrabold tracking-[2px] text-[#ffbe0b] [text-shadow:0_0_8px_rgba(255,190,11,0.85)]">
@@ -353,121 +549,181 @@ export default function App() {
           />
         </div>
       </div>
+        </>
+      )}
 
-      {/* Collapsible Bottom Arcade Control Dock */}
-      <div className="fixed bottom-3 left-1/2 z-10 flex -translate-x-1/2 flex-col items-center">
-        {musicOpen && !dockCollapsed && (
-          <div className="mb-2 w-[300px] max-w-[92vw] rounded-xl border border-[#ff2ec4]/60 bg-[#0c0a1a]/95 p-2.5 shadow-[0_0_20px_rgba(255,46,196,0.35)]">
-            <div className="mb-1.5 flex items-center justify-between text-[12px] font-extrabold tracking-[1px] text-[#ff8ae2]">
-              <span>背景音樂</span>
-              <button type="button" onClick={() => setMusicOpen(false)} className="cursor-pointer text-slate-400 hover:text-white">
-                關閉
+      {/* 設定面板（音樂、畫質、全螢幕、加到主畫面） */}
+      {musicOpen && !menuOpen && (
+        <div
+          style={{ bottom: insets.bottom + 6 }}
+          className="fixed left-1/2 z-30 max-h-[70vh] w-[320px] max-w-[94vw] -translate-x-1/2 overflow-y-auto rounded-xl border border-[#ff2ec4]/60 bg-[#0c0a1a]/95 p-2.5 shadow-[0_0_20px_rgba(255,46,196,0.35)]"
+        >
+          <div className="mb-1.5 flex items-center justify-between text-[13px] font-extrabold tracking-[1px] text-white">
+            <span>設定</span>
+            <button type="button" onClick={() => setMusicOpen(false)} className="cursor-pointer rounded border border-white/20 px-2 py-0.5 text-[12px] text-slate-300 hover:text-white">
+              關閉
+            </button>
+          </div>
+          <SettingsPanel quality={quality} level={qualityLevel} onQuality={changeQuality} compact />
+        </div>
+      )}
+
+      {touch ? (
+        <>
+          {/* 觸控版：左右角落是擋板提示（整個左右半邊都能按），中間是發射鈕 */}
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none fixed bottom-[max(14px,env(safe-area-inset-bottom))] left-[max(12px,env(safe-area-inset-left))] z-10 flex h-[68px] w-[68px] items-center justify-center rounded-full border-2 text-[22px] font-extrabold transition-colors ${leftDown ? 'border-[#ffe066] bg-[#ffbe0b]/45 text-white' : 'border-[#ffbe0b]/50 bg-[#ffbe0b]/10 text-[#ffe066]/80'}`}
+          >
+            ◀
+          </div>
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none fixed right-[max(12px,env(safe-area-inset-right))] bottom-[max(14px,env(safe-area-inset-bottom))] z-10 flex h-[68px] w-[68px] items-center justify-center rounded-full border-2 text-[22px] font-extrabold transition-colors ${rightDown ? 'border-[#ffe066] bg-[#ffbe0b]/45 text-white' : 'border-[#ffbe0b]/50 bg-[#ffbe0b]/10 text-[#ffe066]/80'}`}
+          >
+            ▶
+          </div>
+          <div
+            ref={bottomRef}
+            className={`fixed z-10 flex flex-col gap-1.5 ${layout === 'landscape' ? 'right-[max(10px,env(safe-area-inset-right))] bottom-[96px] items-end' : 'bottom-[max(10px,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 items-center'}`}
+          >
+            <div className="flex gap-1.5">
+              <button type="button" onClick={() => setMusicOpen((v) => !v)} aria-label="音樂與畫質設定" className={`flex h-9 w-9 items-center justify-center rounded-lg border ${musicOpen ? 'border-[#ff2ec4] bg-[#ff2ec4]/25 text-white' : 'border-white/20 bg-black/50 text-slate-200'}`}>
+                <Settings className="h-4 w-4" />
+              </button>
+              <button type="button" onClick={() => setIsMuted((m) => !m)} aria-label={isMuted ? '打開音效' : '關閉音效'} className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/20 bg-black/50 text-slate-200">
+                {isMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+              </button>
+              <button type="button" onClick={handleRestart} aria-label="重新開始" className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/20 bg-black/50 text-slate-200">
+                <RotateCcw className="h-4 w-4" />
               </button>
             </div>
-            <MusicPanel compact />
-          </div>
-        )}
-        <button
-          type="button"
-          onClick={() => setDockCollapsed((v) => !v)}
-          title="Toggle controls bar (H)"
-          className="mb-1.5 flex items-center gap-1 rounded-t-md border border-[#ffbe0b]/40 bg-[#0c0a1a]/90 px-3 py-0.5 text-[11px] font-semibold text-slate-300 transition-colors hover:border-[#ffbe0b] hover:text-[#ffd166]"
-        >
-          {dockCollapsed ? (
-            <>
-              <ChevronUp className="h-3.5 w-3.5" />
-              <span>Controls (H)</span>
-            </>
-          ) : (
-            <>
-              <ChevronDown className="h-3.5 w-3.5" />
-              <span>Hide (H)</span>
-            </>
-          )}
-        </button>
-
-        {!dockCollapsed && (
-          <footer className="flex flex-wrap items-center justify-center gap-2.5 rounded-xl border border-[#ffbe0b]/40 bg-[#0c0a1a]/92 px-3.5 py-2 shadow-[0_6px_28px_rgba(0,0,0,0.75)]">
             <button
               type="button"
-              onPointerDown={() => engineRef.current?.setLeftFlipper(true)}
-              onPointerUp={() => engineRef.current?.setLeftFlipper(false)}
-              onPointerLeave={() => engineRef.current?.setLeftFlipper(false)}
-              onPointerCancel={() => engineRef.current?.setLeftFlipper(false)}
-              className="flex min-h-[40px] cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg border border-[#ffbe0b]/55 bg-[#ffbe0b]/15 px-3.5 py-1.5 text-xs font-bold text-[#ffe066] transition-colors hover:bg-[#ffbe0b]/25 active:scale-95"
-            >
-              <span className="font-arcade-led rounded bg-[#ffbe0b]/20 px-1.5 py-0.5 text-[11px]">
-                A / ◄
-              </span>
-              <span>左擋板</span>
-            </button>
-
-            <button
-              type="button"
-              onPointerDown={() => engineRef.current?.setPlungerDown(true)}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                engineRef.current?.setPlungerDown(true);
+              }}
               onPointerUp={() => engineRef.current?.setPlungerDown(false)}
               onPointerLeave={() => engineRef.current?.setPlungerDown(false)}
               onPointerCancel={() => engineRef.current?.setPlungerDown(false)}
-              className="flex min-h-[40px] cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg border border-[#ff2ec4]/60 bg-[#ff2ec4]/15 px-3.5 py-1.5 text-xs font-bold text-[#ffb3e6] transition-colors hover:bg-[#ff2ec4]/25 active:scale-95"
+              onContextMenu={(e) => e.preventDefault()}
+              className={`relative touch-none ${layout === 'landscape' ? 'h-[48px] w-[128px]' : 'h-[52px] w-[150px]'} overflow-hidden rounded-xl border-2 border-[#ff2ec4]/80 bg-[#1a0820]/85 text-[14px] font-extrabold text-[#ffd1f2] shadow-[0_0_14px_rgba(255,46,196,0.4)] active:scale-95`}
             >
-              <span className="font-arcade-led rounded bg-[#ff2ec4]/20 px-1.5 py-0.5 text-[11px]">
-                S / ▼
-              </span>
-              <span>蓄力發射</span>
+              <span className="absolute inset-y-0 left-0 bg-gradient-to-r from-[#00f5d4] via-[#ffbe0b] to-[#ff006e] opacity-70" style={{ width: `${Math.round(chargeRatio * 100)}%` }} />
+              <span className="relative text-[13px]">{layout === 'landscape' ? '按住蓄力發射' : '按住蓄力 · 放開發射'}</span>
             </button>
+          </div>
+        </>
+      ) : (
+        <div className="fixed bottom-3 left-1/2 z-10 flex -translate-x-1/2 flex-col items-center">
+          <div ref={bottomRef} className="flex flex-col items-center">
+          <button
+            type="button"
+            onClick={() => setDockCollapsed((v) => !v)}
+            title="Toggle controls bar (H)"
+            className="mb-1.5 flex items-center gap-1 rounded-t-md border border-[#ffbe0b]/40 bg-[#0c0a1a]/90 px-3 py-0.5 text-[11px] font-semibold text-slate-300 transition-colors hover:border-[#ffbe0b] hover:text-[#ffd166]"
+          >
+            {dockCollapsed ? (
+              <>
+                <ChevronUp className="h-3.5 w-3.5" />
+                <span>Controls (H)</span>
+              </>
+            ) : (
+              <>
+                <ChevronDown className="h-3.5 w-3.5" />
+                <span>Hide (H)</span>
+              </>
+            )}
+          </button>
 
-            <button
-              type="button"
-              onPointerDown={() => engineRef.current?.setRightFlipper(true)}
-              onPointerUp={() => engineRef.current?.setRightFlipper(false)}
-              onPointerLeave={() => engineRef.current?.setRightFlipper(false)}
-              onPointerCancel={() => engineRef.current?.setRightFlipper(false)}
-              className="flex min-h-[40px] cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg border border-[#ffbe0b]/55 bg-[#ffbe0b]/15 px-3.5 py-1.5 text-xs font-bold text-[#ffe066] transition-colors hover:bg-[#ffbe0b]/25 active:scale-95"
-            >
-              <span className="font-arcade-led rounded bg-[#ffbe0b]/20 px-1.5 py-0.5 text-[11px]">
-                D / ►
-              </span>
-              <span>右擋板</span>
-            </button>
+            {!dockCollapsed && (
+              <footer className="flex flex-wrap items-center justify-center gap-2.5 rounded-xl border border-[#ffbe0b]/40 bg-[#0c0a1a]/92 px-3.5 py-2 shadow-[0_6px_28px_rgba(0,0,0,0.75)]">
+                <button
+                  type="button"
+                  onPointerDown={() => engineRef.current?.setLeftFlipper(true)}
+                  onPointerUp={() => engineRef.current?.setLeftFlipper(false)}
+                  onPointerLeave={() => engineRef.current?.setLeftFlipper(false)}
+                  onPointerCancel={() => engineRef.current?.setLeftFlipper(false)}
+                  className="flex min-h-[40px] cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg border border-[#ffbe0b]/55 bg-[#ffbe0b]/15 px-3.5 py-1.5 text-xs font-bold text-[#ffe066] transition-colors hover:bg-[#ffbe0b]/25 active:scale-95"
+                >
+                  <span className="font-arcade-led rounded bg-[#ffbe0b]/20 px-1.5 py-0.5 text-[11px]">
+                    A / ◄
+                  </span>
+                  <span>左擋板</span>
+                </button>
 
-            <div className="mx-0.5 h-5 w-px bg-white/15" aria-hidden="true" />
+                <button
+                  type="button"
+                  onPointerDown={() => engineRef.current?.setPlungerDown(true)}
+                  onPointerUp={() => engineRef.current?.setPlungerDown(false)}
+                  onPointerLeave={() => engineRef.current?.setPlungerDown(false)}
+                  onPointerCancel={() => engineRef.current?.setPlungerDown(false)}
+                  className="flex min-h-[40px] cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg border border-[#ff2ec4]/60 bg-[#ff2ec4]/15 px-3.5 py-1.5 text-xs font-bold text-[#ffb3e6] transition-colors hover:bg-[#ff2ec4]/25 active:scale-95"
+                >
+                  <span className="font-arcade-led rounded bg-[#ff2ec4]/20 px-1.5 py-0.5 text-[11px]">
+                    S / ▼
+                  </span>
+                  <span>蓄力發射</span>
+                </button>
 
-            <button
-              type="button"
-              onClick={() => setMusicOpen((v) => !v)}
-              aria-label="背景音樂設定"
-              title="背景音樂"
-              className={`flex min-h-[40px] min-w-[40px] cursor-pointer items-center justify-center rounded-lg border px-2.5 transition-colors ${musicOpen ? 'border-[#ff2ec4] bg-[#ff2ec4]/20 text-white' : 'border-white/15 bg-white/5 text-slate-200 hover:border-[#ff2ec4]/60 hover:text-[#ff8ae2]'}`}
-            >
-              <Music className="h-4 w-4" />
-            </button>
+                <button
+                  type="button"
+                  onPointerDown={() => engineRef.current?.setRightFlipper(true)}
+                  onPointerUp={() => engineRef.current?.setRightFlipper(false)}
+                  onPointerLeave={() => engineRef.current?.setRightFlipper(false)}
+                  onPointerCancel={() => engineRef.current?.setRightFlipper(false)}
+                  className="flex min-h-[40px] cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg border border-[#ffbe0b]/55 bg-[#ffbe0b]/15 px-3.5 py-1.5 text-xs font-bold text-[#ffe066] transition-colors hover:bg-[#ffbe0b]/25 active:scale-95"
+                >
+                  <span className="font-arcade-led rounded bg-[#ffbe0b]/20 px-1.5 py-0.5 text-[11px]">
+                    D / ►
+                  </span>
+                  <span>右擋板</span>
+                </button>
 
-            <button
-              type="button"
-              onClick={() => setIsMuted((m) => !m)}
-              aria-label={isMuted ? '打開音效' : '關閉音效'}
-              title={isMuted ? '打開音效' : '關閉音效'}
-              className="flex min-h-[40px] min-w-[40px] cursor-pointer items-center justify-center rounded-lg border border-white/15 bg-white/5 px-2.5 text-slate-200 transition-colors hover:border-[#00f5d4]/60 hover:text-[#00f5d4]"
-            >
-              {isMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-            </button>
+                <div className="mx-0.5 h-5 w-px bg-white/15" aria-hidden="true" />
 
-            <button
-              type="button"
-              onClick={handleRestart}
-              aria-label="Restart game"
-              title="Restart game"
-              className="flex min-h-[40px] min-w-[40px] cursor-pointer items-center justify-center rounded-lg border border-white/15 bg-white/5 px-2.5 text-slate-200 transition-colors hover:border-[#ffbe0b]/60 hover:text-[#ffbe0b]"
-            >
-              <RotateCcw className="h-4 w-4" />
-            </button>
-          </footer>
-        )}
-      </div>
+                <button
+                  type="button"
+                  onClick={() => setMusicOpen((v) => !v)}
+                  aria-label="音樂與畫質設定"
+                  title="音樂與畫質"
+                  className={`flex min-h-[40px] min-w-[40px] cursor-pointer items-center justify-center rounded-lg border px-2.5 transition-colors ${musicOpen ? 'border-[#ff2ec4] bg-[#ff2ec4]/20 text-white' : 'border-white/15 bg-white/5 text-slate-200 hover:border-[#ff2ec4]/60 hover:text-[#ff8ae2]'}`}
+                >
+                  <Settings className="h-4 w-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsMuted((m) => !m)}
+                  aria-label={isMuted ? '打開音效' : '關閉音效'}
+                  title={isMuted ? '打開音效' : '關閉音效'}
+                  className="flex min-h-[40px] min-w-[40px] cursor-pointer items-center justify-center rounded-lg border border-white/15 bg-white/5 px-2.5 text-slate-200 transition-colors hover:border-[#00f5d4]/60 hover:text-[#00f5d4]"
+                >
+                  {isMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleRestart}
+                  aria-label="Restart game"
+                  title="Restart game"
+                  className="flex min-h-[40px] min-w-[40px] cursor-pointer items-center justify-center rounded-lg border border-white/15 bg-white/5 px-2.5 text-slate-200 transition-colors hover:border-[#ffbe0b]/60 hover:text-[#ffbe0b]"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                </button>
+              </footer>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* 開場：選檯面與模式 */}
       {menuOpen && !noWebGL && (
         <StartMenu
+          quality={quality}
+          level={qualityLevel}
+          onQuality={changeQuality}
           tableId={tableId}
           lastMode={mode}
           onPickTable={pickTable}
@@ -480,8 +736,8 @@ export default function App() {
       {recordsOpen && <RecordsModal onClose={() => setRecordsOpen(false)} />}
 
       {/* 任務面板 */}
-      {status && !status.gameOver && !menuOpen && (status.mission || status.wizard) && (
-        <div className="pointer-events-none fixed top-[146px] right-3 z-10 w-[230px] rounded-lg border border-[#ffbe0b]/60 bg-[#0c0a1a]/88 p-2.5 text-left shadow-[0_0_18px_rgba(255,190,11,0.25)] max-sm:top-[118px] max-sm:right-1.5 max-sm:w-[170px] max-sm:p-2">
+      {layout !== 'portrait' && status && !status.gameOver && !menuOpen && (status.mission || status.wizard) && (
+        <div style={{ top: layout === 'landscape' ? insets.top : insets.top + 40, right: layout === 'landscape' ? 64 : 12 }} className={`pointer-events-none fixed z-10 rounded-lg border border-[#ffbe0b]/60 bg-[#0c0a1a]/88 text-left shadow-[0_0_18px_rgba(255,190,11,0.25)] ${layout === 'landscape' ? 'w-[180px] p-2' : 'w-[230px] p-2.5'}`}>
           {status.wizard ? (
             <>
               <div className="text-[11px] font-extrabold tracking-[2px] text-[#ff8ae2]">★ 終極任務</div>

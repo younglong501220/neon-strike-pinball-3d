@@ -50,6 +50,7 @@ export class TableRenderer {
   private t = 0;
   private tmpV = new THREE.Vector3();
   shake = 0;
+  private keyLight!: THREE.DirectionalLight;
 
   constructor(def: TableDef, sim: Simulation, renderer: THREE.WebGLRenderer, lowQuality: boolean) {
     this.def = def;
@@ -70,6 +71,7 @@ export class TableRenderer {
     key.shadow.normalBias = 0.02;
     key.shadow.camera.updateProjectionMatrix();
     scene.add(key);
+    this.keyLight = key;
     const top = new THREE.PointLight(th.neonA, 1.3, 28);
     top.position.set(-1.5, 5.5, -7.5);
     scene.add(top);
@@ -505,6 +507,23 @@ export class TableRenderer {
     for (const r of this.def.rollovers) {
       this.lanes.push(this.makeInsert({ id: r.id, x: r.x, z: r.z, size: 0.36, shape: 'circle', color: this.def.theme.neonA, text: r.label }));
     }
+  }
+
+  /** 畫質切換：開關影子、調影子解析度 */
+  setShadows(on: boolean, mapSize = 2048) {
+    const key = this.keyLight;
+    if (key.castShadow === on && key.shadow.mapSize.x === mapSize) return;
+    key.castShadow = on;
+    if (key.shadow.mapSize.x !== mapSize) {
+      key.shadow.mapSize.set(mapSize, mapSize);
+      key.shadow.map?.dispose();
+      key.shadow.map = null;
+    }
+    this.scene.traverse((o) => {
+      const m = (o as THREE.Mesh).material;
+      if (!m) return;
+      (Array.isArray(m) ? m : [m]).forEach((mm) => (mm.needsUpdate = true));
+    });
   }
 
   private buildBackSign() {

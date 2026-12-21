@@ -6,6 +6,7 @@ import { Simulation } from './sim/Simulation';
 import { Rules, type RulesStatus, type GameMode, type GameStats } from './rules/Rules';
 import { TableRenderer } from './render/TableRenderer';
 import { TABLES } from './tables';
+import { autoStartLevel, defaultAutoLevel, levelSettings, loadQualityPref, saveAutoLevel, saveQualityPref, type QualityLevel, type QualityPref } from './quality';
 
 // 把物理、規則、畫面、聲音、鍵盤接在一起。React 只透過 callbacks 拿資料。
 
@@ -18,6 +19,16 @@ export interface EngineCallbacks {
   onStatus(st: RulesStatus): void;
   onGameOver(active: boolean, finalScore: number, isNewRecord: boolean, stats?: GameStats): void;
   onContextLost?(lost: boolean): void;
+  /** 畫質改變（autoDropped：自動模式因為太卡而降低） */
+  onQuality?(level: QualityLevel, autoDropped: boolean): void;
+}
+
+/** 畫面四周被介面蓋住的寬度（px），鏡頭只對準沒被蓋住的地方 */
+export interface ViewInsets {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
 }
 
 export interface EngineController {
@@ -25,6 +36,8 @@ export interface EngineController {
   setRightFlipper(pressed: boolean): void;
   setPlungerDown(down: boolean): void;
   setMuted(muted: boolean): void;
+  setInsets(insets: ViewInsets): void;
+  setQuality(pref: QualityPref): void;
   /** 開始一局（選好模式後） */
   start(mode: GameMode): void;
   restart(): void;
@@ -50,6 +63,9 @@ function detectSoftwareWebGL(): boolean {
 export function createEngine(mountEl: HTMLElement, tableId: string, cb: EngineCallbacks): EngineController {
   const def = TABLES.find((t) => t.id === tableId) ?? TABLES[0];
   const lowQ = detectSoftwareWebGL();
+  let qualityPref: QualityPref = loadQualityPref();
+  let level: QualityLevel = lowQ ? 'low' : qualityPref === 'auto' ? autoStartLevel() : qualityPref;
+  let insets: ViewInsets = { top: 0, bottom: 0, left: 0, right: 0 };
   const audio = new ArcadeAudio();
   let mode: GameMode = 'mission';
   const hiKey = () => SAVE_PREFIX + 'hi-' + def.id + '-' + mode;
@@ -99,20 +115,24 @@ export function createEngine(mountEl: HTMLElement, tableId: string, cb: EngineCa
   const camera = new THREE.PerspectiveCamera(43, w0 / h0, 0.1, 120);
   const baseCam = new THREE.Vector3(0, 23, 19.8);
   const lookAt = new THREE.Vector3(0, -0.4, 0.3);
+  const defaultDir = baseCam.clone().sub(lookAt).normalize();
+  const flatDir = new THREE.Vector3(0, Math.sin((40 * Math.PI) / 180), Math.cos((40 * Math.PI) / 180));
+  const viewDir = defaultDir.clone();
   camera.position.copy(baseCam);
   camera.lookAt(lookAt);
 
   const renderer = new THREE.WebGLRenderer({ antialias: !lowQ, powerPreference: 'high-performance' });
   renderer.setSize(w0, h0);
-  renderer.setPixelRatio(lowQ ? 1 : Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(levelSettings(level).pixelRatio);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.1;
-  renderer.shadowMap.enabled = !lowQ;
+  renderer.shadowMap.enabled = levelSettings(level).shadows;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   mountEl.appendChild(renderer.domElement);
 
   const view = new TableRenderer(def, sim, renderer, lowQ);
+  view.setShadows(levelSettings(level).shadows, levelSettings(level).shadowMap);
   const pmrem = new THREE.PMREMGenerator(renderer);
   const env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
   view.scene.environment = env;
@@ -154,15 +174,72 @@ export function createEngine(mountEl: HTMLElement, tableId: string, cb: EngineCa
     sim.charging = false;
     sim.plungerCharge = 0;
   };
+  // 檯面（含機台邊框和後方招牌）的角點，用來算鏡頭要拉多遠
+  const fitPts: THREE.Vector3[] = [];
+  for (const x of [-6.9, 6.9]) for (const z of [-13.1, 12.5]) for (const y of [-0.3, 0.9]) fitPts.push(new THREE.Vector3(x, y, z));
+  for (const x of [-4.5, 4.5]) fitPts.push(new THREE.Vector3(x, 3.2, -13.0));
+  const fitCam = new THREE.PerspectiveCamera(43, 1, 0.1, 200);
+  const tmpV = new THREE.Vector3();
+  const measure = (dist: number, target: THREE.Vector3) => {
+    fitCam.position.copy(target).addScaledVector(viewDir, dist);
+    fitCam.lookAt(target);
+    fitCam.updateMatrixWorld();
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const p of fitPts) {
+      tmpV.copy(p).project(fitCam);
+      minX = Math.min(minX, tmpV.x);
+      maxX = Math.max(maxX, tmpV.x);
+      minY = Math.min(minY, tmpV.y);
+      maxY = Math.max(maxY, tmpV.y);
+    }
+    return { minX, maxX, minY, maxY };
+  };
+  const fitCamera = (vw: number, vh: number) => {
+    fitCam.aspect = vw / vh;
+    fitCam.updateProjectionMatrix();
+    const target = lookAt.clone();
+    let dist = 30;
+    for (let round = 0; round < 4; round++) {
+      let lo = 8;
+      let hi = 160;
+      for (let i = 0; i < 26; i++) {
+        const mid = (lo + hi) / 2;
+        const b = measure(mid, target);
+        if (b.minX >= -0.96 && b.maxX <= 0.96 && b.minY >= -0.96 && b.maxY <= 0.96) hi = mid;
+        else lo = mid;
+      }
+      dist = hi;
+      // 讓檯面上下置中：把注視點沿著檯面前後移動
+      const b = measure(dist, target);
+      const off = (b.minY + b.maxY) / 2;
+      if (Math.abs(off) < 0.01) break;
+      target.z -= off * dist * 0.35;
+    }
+    lookAt.copy(target);
+    baseCam.copy(target).addScaledVector(viewDir, dist);
+  };
   const resize = () => {
     const w = mountEl.clientWidth || window.innerWidth;
     const h = mountEl.clientHeight || window.innerHeight;
-    const aspect = w / h;
-    camera.aspect = aspect;
-    camera.updateProjectionMatrix();
     renderer.setSize(w, h);
-    const zoom = aspect < 0.9 ? 0.9 / aspect : 1;
-    baseCam.set(0, 23 * zoom, 19.8 * zoom);
+    const vw = Math.max(120, w - insets.left - insets.right);
+    const vh = Math.max(120, h - insets.top - insets.bottom);
+    lookAt.set(0, -0.4, 0.3);
+    // 手機橫放（畫面矮）時鏡頭放低一點，檯面看起來比較大
+    viewDir.copy(h <= 500 && vw / vh > 1.4 ? flatDir : defaultDir);
+    fitCamera(vw, vh);
+    camera.aspect = vw / vh;
+    // 只把沒被介面蓋住的區域當成畫面中心
+    camera.setViewOffset(vw, vh, -insets.left, -insets.top, w, h);
+    camera.updateProjectionMatrix();
+  };
+  const applyQuality = (autoDropped: boolean) => {
+    const st = levelSettings(level);
+    renderer.setPixelRatio(st.pixelRatio);
+    renderer.shadowMap.enabled = st.shadows;
+    view.setShadows(st.shadows, st.shadowMap);
+    resize();
+    cb.onQuality?.(level, autoDropped);
   };
   const ctxLost = (e: Event) => {
     e.preventDefault();
@@ -176,6 +253,7 @@ export function createEngine(mountEl: HTMLElement, tableId: string, cb: EngineCa
   renderer.domElement.addEventListener('webglcontextlost', ctxLost);
   renderer.domElement.addEventListener('webglcontextrestored', ctxBack);
   resize();
+  cb.onQuality?.(level, false);
   if (!lowQ) renderer.compile(view.scene, camera);
 
   // ---------------------------------------------------------------- 迴圈
@@ -238,11 +316,43 @@ export function createEngine(mountEl: HTMLElement, tableId: string, cb: EngineCa
     frameId = window.setTimeout(poll, 5);
   };
 
+  // 自動畫質：遊戲進行中每 3 秒看一次，平均每秒不到 42 張就降一級
+  let fpsWarm = 0;
+  let fpsT = 0;
+  let fpsFrames = 0;
+  const watchFps = (rawDt: number) => {
+    if (qualityPref !== 'auto' || lowQ || level === 'low' || gameOver || gamePause.isPaused() || document.hidden || rawDt > 0.5) {
+      fpsWarm = 0;
+      fpsT = 0;
+      fpsFrames = 0;
+      return;
+    }
+    if (fpsWarm < 3) {
+      fpsWarm += rawDt;
+      return;
+    }
+    fpsT += rawDt;
+    fpsFrames += 1;
+    if (fpsT >= 3) {
+      const fps = fpsFrames / fpsT;
+      fpsT = 0;
+      fpsFrames = 0;
+      if (fps < 42) {
+        level = level === 'high' ? 'medium' : 'low';
+        saveAutoLevel(level);
+        fpsWarm = 0;
+        applyQuality(true);
+      }
+    }
+  };
+
   const tick = () => {
     if (disposed) return;
     const now = performance.now();
-    const dt = Math.min(0.05, (now - last) / 1000);
+    const rawDt = (now - last) / 1000;
+    const dt = Math.min(0.05, rawDt);
     last = now;
+    watchFps(rawDt);
     if (!gamePause.isPaused()) update(dt);
     renderer.render(view.scene, camera);
     if (lowQ) afterDraw(tick);
@@ -275,6 +385,20 @@ export function createEngine(mountEl: HTMLElement, tableId: string, cb: EngineCa
     },
     setMuted(m) {
       audio.setMuted(m);
+    },
+    setInsets(i) {
+      if (i.top === insets.top && i.bottom === insets.bottom && i.left === insets.left && i.right === insets.right) return;
+      insets = { ...i };
+      resize();
+    },
+    setQuality(p) {
+      qualityPref = p;
+      saveQualityPref(p);
+      // 重新選自動時從預設畫質重新試
+      level = lowQ ? 'low' : p === 'auto' ? defaultAutoLevel() : p;
+      if (p === 'auto') saveAutoLevel(level);
+      fpsWarm = 0;
+      applyQuality(false);
     },
     start(m) {
       startGame(m);

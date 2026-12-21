@@ -37,5 +37,11 @@
 - 17 個成就、各檯面兩種模式的最高分、累計局數與得分，存在瀏覽器的 localStorage
 - 開場選單有檯面縮圖、玩法說明、成就與紀錄
 
+## 手機
+- 直放、橫放都能玩：按畫面左半邊動左擋板、右半邊動右擋板，下方按住發射
+- 鏡頭會自動對準沒被計分板和按鈕蓋住的地方
+- 畫質：自動（太卡自動降低）／高／中／低
+- 可加到主畫面（manifest、圖示、service worker）
+
 ## 技術
 React + Vite + TypeScript，three.js 畫面、cannon-es 物理。檯面資料在 `src/game/tables/`，物理在 `src/game/sim/`，規則在 `src/game/rules/`，畫面在 `src/game/render/`，音樂在 `src/game/music.ts`，成就在 `src/game/progress.ts`。

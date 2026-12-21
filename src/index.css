@@ -11,6 +11,11 @@
     overflow: hidden;
     background: radial-gradient(circle at 50% 25%, #191738 0%, #090a18 65%, #04040a 100%);
     font-family: 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
   }
 }
 

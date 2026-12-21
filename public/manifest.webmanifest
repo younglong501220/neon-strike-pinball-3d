@@ -1,0 +1,18 @@
+{
+  "name": "NEON STRIKE 3D 霓虹彈珠傳說",
+  "short_name": "霓虹彈珠",
+  "description": "原創 3D 霓虹彈珠台：八張主題檯面、任務模式、多球與立體坡道。",
+  "lang": "zh-TW",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "any",
+  "background_color": "#060816",
+  "theme_color": "#060816",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
