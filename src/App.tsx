@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import { gamePause } from './pauseControl';
-import { createEngine, type EngineController } from './game/engine';
+import { createEngine, SAVE_PREFIX, type EngineController } from './game/engine';
 import type { RulesStatus, GameMode, GameStats } from './game/rules/Rules';
 import { MISSIONS } from './game/rules/missions';
 import { TABLES } from './game/tables';
@@ -13,8 +13,16 @@ function formatArcadeScore(val: number): string {
 export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<EngineController | null>(null);
-  const tableId = TABLES[0].id;
-  const tableName = TABLES[0].name;
+  const [tableId, setTableId] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem(SAVE_PREFIX + 'last-table');
+      if (saved && TABLES.some((t) => t.id === saved)) return saved;
+    } catch {
+      // 讀不到就用第一張
+    }
+    return TABLES[0].id;
+  });
+  const tableName = TABLES.find((t) => t.id === tableId)?.name ?? '';
 
   const [score, setScore] = useState(0);
   const [highScore, setHighScore] = useState(0);
@@ -36,6 +44,8 @@ export default function App() {
   const gameOverRef = useRef(false);
   gameOverRef.current = gameOverState.active || menuOpen;
   const [isMuted, setIsMuted] = useState(false);
+  const isMutedRef = useRef(false);
+  isMutedRef.current = isMuted;
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [contextLost, setContextLost] = useState(false);
   const [noWebGL, setNoWebGL] = useState(false);
@@ -81,6 +91,7 @@ export default function App() {
       return;
     }
 
+    controller.setMuted(isMutedRef.current);
     engineRef.current = controller;
 
     // 暫停鈕、P／Esc、切換分頁自動暫停（遊戲結束畫面時不顯示）
@@ -116,6 +127,18 @@ export default function App() {
   const handleRestart = () => {
     if (menuOpen) return;
     engineRef.current?.restart();
+  };
+
+  const pickTable = (id: string) => {
+    if (id === tableId) return;
+    setTableId(id);
+    setStatus(null);
+    setScore(0);
+    try {
+      localStorage.setItem(SAVE_PREFIX + 'last-table', id);
+    } catch {
+      // 無法存就算了
+    }
   };
 
   const startMode = (m: GameMode) => {
@@ -392,7 +415,24 @@ export default function App() {
             <h2 className="font-arcade-display text-[34px] leading-none font-bold tracking-[3px] text-[#ff2ec4] [text-shadow:0_0_10px_#ff009d,0_0_26px_rgba(255,0,157,0.8)]">
               NEON STRIKE 3D
             </h2>
-            <div className="mt-1 mb-5 text-sm font-bold tracking-[4px] text-[#9be7ff]">霓虹彈珠傳說 · {tableName}</div>
+            <div className="mt-1 mb-4 text-sm font-bold tracking-[4px] text-[#9be7ff]">霓虹彈珠傳說</div>
+            <div className="mb-1 text-left text-[11px] font-bold tracking-[2px] text-slate-400">選擇檯面</div>
+            <div className="mb-4 grid grid-cols-2 gap-2">
+              {TABLES.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => pickTable(t.id)}
+                  className={`cursor-pointer rounded-lg border-2 px-2 py-2 text-left transition-colors ${
+                    t.id === tableId ? 'border-[#ff2ec4] bg-[#ff2ec4]/20' : 'border-white/15 bg-white/5 hover:border-white/40'
+                  }`}
+                >
+                  <div className="text-sm font-extrabold text-white">{t.name}</div>
+                  <div className="text-[10px] font-bold tracking-[1.5px] text-slate-400">{t.nameEn}</div>
+                </button>
+              ))}
+            </div>
+            <div className="mb-1 text-left text-[11px] font-bold tracking-[2px] text-slate-400">選擇模式</div>
             <div className="flex flex-col gap-3">
               <button
                 type="button"
@@ -526,7 +566,7 @@ export default function App() {
                 }}
                 className="cursor-pointer rounded-full border border-white/30 px-5 py-2 text-xs font-bold text-slate-200 hover:border-[#00f5d4] hover:text-[#00f5d4]"
               >
-                換模式
+                換檯面／模式
               </button>
             </div>
           </div>

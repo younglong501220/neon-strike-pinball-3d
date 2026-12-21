@@ -90,7 +90,7 @@ export function createEngine(mountEl: HTMLElement, tableId: string, cb: EngineCa
       cb.onGameOver(true, score, rec, stats);
     },
     onSound: (n) => audio.play(n)
-  }, def.id);
+  }, def);
   const sim = new Simulation(def, rules);
   rules.attach(sim);
 

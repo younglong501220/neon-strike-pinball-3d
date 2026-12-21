@@ -137,5 +137,6 @@ export const neonCity: TableDef = {
     { id: 'save', x: -0.62, z: 10.7, size: 0.42, shape: 'text', color: 0x00f5d4, text: 'SAVE' },
     { id: 'magnet-light', x: -0.4, z: 3.15, size: 0.3, shape: 'circle', color: 0xff6bff },
     { id: 'bank-light', x: 3.1, z: 0.2, size: 0.4, shape: 'arrow', color: 0xff7b00, rot: -Math.PI / 2 }
-  ]
+  ],
+  hints: { lock: '射中央的鎖球洞', bank: '右側三標' }
 };

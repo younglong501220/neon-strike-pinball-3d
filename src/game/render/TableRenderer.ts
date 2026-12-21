@@ -686,8 +686,7 @@ export class TableRenderer {
     // 燈號
     const ins = this.inserts;
     const rampLevel = st.multiball ? blink(4) : st.combo > 0 ? blink(6) : 0.35;
-    this.setInsert(ins.get('arrow-rampL'), rampLevel);
-    this.setInsert(ins.get('arrow-rampR'), rampLevel);
+    for (const r of this.def.ramps) this.setInsert(ins.get('arrow-' + r.id), rampLevel);
     this.setInsert(ins.get('arrow-orbit'), st.multiball ? blink(4) : 0.3);
     this.setInsert(ins.get('lock-light'), st.superLit ? blink(6) : st.lockLit ? blink(2.5) : 0.1);
     this.setInsert(ins.get('lock1'), st.locks >= 1 ? 1 : 0.05);
@@ -697,7 +696,7 @@ export class TableRenderer {
     this.setInsert(ins.get('kickback'), st.kickbackLit ? 1 : 0.05);
     this.setInsert(ins.get('save'), st.ballSave > 2 ? 1 : st.ballSave > 0 ? blink(4) : 0.05);
     this.setInsert(ins.get('magnet-light'), st.magnetArmed ? blink(2) : 0.05);
-    this.setInsert(ins.get('bank-light'), !st.lockLit && !st.multiball ? blink(1.5) : 0.1);
+    for (const [id, obj] of ins) if (id.startsWith('bank-light')) this.setInsert(obj, !st.lockLit && !st.multiball ? blink(1.5) : 0.1);
     this.lanes.forEach((l, i) => this.setInsert(l, st.lanes[i] ? 1 : 0.08));
     if (st.wizard) {
       // 終極任務：全部燈號輪流閃

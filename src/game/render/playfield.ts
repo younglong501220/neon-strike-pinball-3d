@@ -55,6 +55,117 @@ export function createPlayfieldTexture(def: TableDef, maxAniso: number): THREE.C
     ctx.stroke();
   }
 
+  if (t.motif === 'space') {
+    // 星空、星雲與一顆行星
+    let seed = 11;
+    const rnd = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
+    for (let i = 0; i < 420; i++) {
+      const r = rnd() < 0.08 ? 3 : rnd() < 0.3 ? 2 : 1;
+      ctx.fillStyle = `rgba(255,255,255,${0.25 + rnd() * 0.6})`;
+      ctx.fillRect(rnd() * W, rnd() * H, r, r);
+    }
+    const neb = ctx.createRadialGradient(px(-1.5), pz(-6), 20, px(-1.5), pz(-6), 520);
+    neb.addColorStop(0, hex(t.neonA, 0.35));
+    neb.addColorStop(0.5, hex(t.neonB, 0.12));
+    neb.addColorStop(1, hex(t.neonA, 0));
+    ctx.fillStyle = neb;
+    ctx.fillRect(0, 0, W, H);
+    const pg = ctx.createRadialGradient(px(2.2), pz(1.6), 10, px(2.6), pz(2.2), 190);
+    pg.addColorStop(0, 'rgba(255, 200, 140, 0.45)');
+    pg.addColorStop(0.7, 'rgba(120, 60, 160, 0.3)');
+    pg.addColorStop(1, 'rgba(20, 10, 40, 0)');
+    ctx.fillStyle = pg;
+    ctx.beginPath();
+    ctx.arc(px(2.4), pz(2.0), 170, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = hex(t.neonB, 0.3);
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.ellipse(px(2.4), pz(2.0), 260, 60, -0.3, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (t.motif === 'ocean') {
+    // 光線、氣泡、海底遺跡柱子
+    for (let i = 0; i < 7; i++) {
+      const g = ctx.createLinearGradient(0, 0, 0, H * 0.8);
+      g.addColorStop(0, 'rgba(120, 220, 255, 0.12)');
+      g.addColorStop(1, 'rgba(120, 220, 255, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      const x = 80 + i * 140;
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x + 60, 0);
+      ctx.lineTo(x + 160, H * 0.8);
+      ctx.lineTo(x + 40, H * 0.8);
+      ctx.closePath();
+      ctx.fill();
+    }
+    let seed = 23;
+    const rnd = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
+    ctx.strokeStyle = 'rgba(180, 240, 255, 0.25)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 90; i++) {
+      ctx.beginPath();
+      ctx.arc(rnd() * W, rnd() * H, 3 + rnd() * 10, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(40, 120, 130, 0.28)';
+    for (const [x, h] of [[px(-4.6), 320], [px(-3.2), 220], [px(2.9), 260], [px(3.9), 360]] as const) {
+      ctx.fillRect(x - 26, pz(4) - h, 52, h);
+      ctx.fillRect(x - 40, pz(4) - h - 18, 80, 18);
+    }
+    ctx.strokeStyle = 'rgba(0, 245, 212, 0.18)';
+    ctx.lineWidth = 3;
+    for (let k = 0; k < 6; k++) {
+      ctx.beginPath();
+      for (let x = 0; x <= W; x += 16) {
+        const y = pz(-1 + k * 1.6) + Math.sin(x / 70 + k) * 14;
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+  } else if (t.motif === 'lava') {
+    // 熔岩裂縫與神殿石磚
+    ctx.strokeStyle = 'rgba(255, 140, 60, 0.12)';
+    ctx.lineWidth = 2;
+    for (let y = 0; y < H; y += 64) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(W, y);
+      ctx.stroke();
+      for (let x = (y / 64) % 2 ? 0 : 64; x < W; x += 128) {
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x, y + 64);
+        ctx.stroke();
+      }
+    }
+    let seed = 41;
+    const rnd = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
+    for (let c = 0; c < 9; c++) {
+      let x = rnd() * W;
+      let y = rnd() * H;
+      ctx.strokeStyle = 'rgba(255, 110, 30, 0.55)';
+      ctx.shadowColor = 'rgba(255, 80, 0, 0.9)';
+      ctx.shadowBlur = 14;
+      ctx.lineWidth = 3 + rnd() * 3;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      for (let k = 0; k < 7; k++) {
+        x += (rnd() - 0.5) * 140;
+        y += 30 + rnd() * 70;
+        ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    ctx.shadowBlur = 0;
+    const glow = ctx.createRadialGradient(px(-0.6), pz(-5), 30, px(-0.6), pz(-5), 460);
+    glow.addColorStop(0, 'rgba(255, 90, 20, 0.3)');
+    glow.addColorStop(1, 'rgba(255, 90, 20, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, W, H);
+  }
+
   // 透視格線（下半部）
   ctx.strokeStyle = hex(t.neonB, 0.09);
   ctx.lineWidth = 2;

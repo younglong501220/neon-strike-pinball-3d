@@ -155,4 +155,6 @@ export interface TableDef {
   kickbacks: KickbackDef[];
   orbits: OrbitDef[];
   inserts: InsertDef[];
+  /** 提示文字：鎖球洞在哪、三標在哪 */
+  hints: { lock: string; bank: string };
 }

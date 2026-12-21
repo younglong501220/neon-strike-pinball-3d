@@ -1,5 +1,6 @@
 import type { SimHooks, Simulation } from '../sim/Simulation';
 import { MISSIONS, type GoalKind, type MissionSet } from './missions';
+import type { TableDef } from '../tables/types';
 
 // 計分與玩法規則。
 // 坡道、環形軌道連續打中有連擊加倍；頂端通道全亮 → 獎勵倍數 +1、磁鐵待命；
@@ -95,9 +96,13 @@ export class Rules implements SimHooks {
   private cb: RulesCallbacks;
   private set: MissionSet | null;
 
-  constructor(cb: RulesCallbacks, tableId: string) {
+  private def: TableDef;
+
+  constructor(cb: RulesCallbacks, def: TableDef) {
     this.cb = cb;
-    this.set = MISSIONS[tableId] ?? null;
+    this.def = def;
+    this.set = MISSIONS[def.id] ?? null;
+    this.lanes = def.rollovers.map(() => false);
   }
 
   attach(sim: Simulation) {
@@ -117,7 +122,7 @@ export class Rules implements SimHooks {
     this.score = 0;
     this.ball = 1;
     this.multiplier = 1;
-    this.lanes = [false, false, false, false];
+    this.lanes = this.def.rollovers.map(() => false);
     this.lockLit = false;
     this.locks = 0;
     this.multiball = false;
@@ -306,21 +311,22 @@ export class Rules implements SimHooks {
     this.add(100, false);
   }
 
-  dropTarget(_bank: string, _i: number, allDown: boolean) {
+  dropTarget(bank: string, _i: number, allDown: boolean) {
     this.add(1500);
     this.bonus += 300;
     if (allDown) {
       this.add(10000);
       if (!this.multiball) {
         this.lockLit = true;
-        this.banner('三標全倒！鎖球亮起 ▶ 射中央的洞', 'big');
+        this.banner(`三標全倒！鎖球亮起 ▶ ${this.def.hints.lock}`, 'big');
       } else {
         this.banner('三標全倒 +10,000', 'info');
       }
       if (!this.kickbackLit) this.kickbackLit = true;
       this.cb.onSound('bank');
       const t0 = this.now;
-      this.deferred.push({ when: () => this.sim.time - t0 > 1.4, run: () => this.sim.resetBank(0) });
+      const bi = Math.max(0, this.def.dropBanks.findIndex((b) => b.id === bank));
+      this.deferred.push({ when: () => this.sim.time - t0 > 1.4, run: () => this.sim.resetBank(bi) });
       this.count('bank');
     }
   }
@@ -331,16 +337,18 @@ export class Rules implements SimHooks {
   }
 
   rollover(id: string) {
-    const idx = Number(id.replace('lane', ''));
-    if (Number.isNaN(idx)) return;
+    const idx = this.def.rollovers.findIndex((r) => r.id === id);
+    if (idx < 0) return;
     this.add(this.lanes[idx] ? 500 : 1000);
     this.lanes[idx] = true;
     if (this.lanes.every(Boolean)) {
-      this.lanes = [false, false, false, false];
+      this.lanes = this.lanes.map(() => false);
       this.multiplier = Math.min(5, this.multiplier + 1);
-      this.magnetReady = true;
+      const hasMagnet = this.def.magnets.length > 0;
+      this.magnetReady = hasMagnet;
       this.add(5000);
-      this.banner(`通道全亮！獎勵 ${this.multiplier}× · 磁鐵待命`, 'big');
+      const word = this.def.rollovers.map((r) => r.label).join('');
+      this.banner(`${word} 全亮！獎勵 ${this.multiplier}×${hasMagnet ? ' · 磁鐵待命' : ''}`, 'big');
       this.cb.onSound('award');
       this.count('lanes');
     }
@@ -357,7 +365,7 @@ export class Rules implements SimHooks {
     this.count('ramp');
     if (this.wizardActive) this.add(50000 / WIZARD_MULT);
     if (this.multiball) {
-      this.jackpot(id === 'rampL' ? '左坡道' : '右坡道');
+      this.jackpot(this.def.ramps.find((r) => r.id === id)?.label ?? '坡道');
       return;
     }
     this.add(2500 * c);
@@ -387,7 +395,7 @@ export class Rules implements SimHooks {
     this.count('jackpot');
     if (this.jackpots % 3 === 0 && !this.superLit) {
       this.superLit = true;
-      this.banner('超級大獎亮起 ▶ 射中央的洞', 'big', 2.6);
+      this.banner(`超級大獎亮起 ▶ ${this.def.hints.lock}`, 'big', 2.6);
     }
   }
 
@@ -414,14 +422,14 @@ export class Rules implements SimHooks {
         this.multiball = true;
         this.deferred.push({ when: () => this.sim.time - t0 > 0.4, run: () => this.startMultiball() });
       } else {
-        this.banner(`鎖住第 ${this.locks} 顆球！再打倒三標可再鎖`, 'big');
+        this.banner(`鎖住第 ${this.locks} 顆球！再打倒${this.def.hints.bank}可再鎖`, 'big');
         this.sim.queueServe(true, 0.6);
         this.ballSaveArmed = true;
       }
       return 'lock';
     }
     this.add(3000);
-    if (!this.wizardActive) this.banner('鎖球洞 +3,000（先打倒右側三標才會亮）');
+    if (!this.wizardActive) this.banner(`鎖球洞 +3,000（先打倒${this.def.hints.bank}才會亮）`);
     return 0.9;
   }
 
@@ -454,7 +462,7 @@ export class Rules implements SimHooks {
   kickback(): boolean {
     if (!this.kickbackLit) return false;
     this.kickbackLit = this.wizardActive;
-    this.banner('出口回彈！（打倒三標可再亮）');
+    this.banner(`出口回彈！（打倒${this.def.hints.bank}可再亮）`);
     return true;
   }
 
@@ -511,8 +519,9 @@ export class Rules implements SimHooks {
   flipperPressed(side: 'left' | 'right') {
     // 擋板換通道燈（左鍵往左、右鍵往右）
     const l = this.lanes;
-    if (side === 'left') this.lanes = [l[1], l[2], l[3], l[0]];
-    else this.lanes = [l[3], l[0], l[1], l[2]];
+    if (l.length < 2) return;
+    if (side === 'left') this.lanes = [...l.slice(1), l[0]];
+    else this.lanes = [l[l.length - 1], ...l.slice(0, -1)];
   }
 
   runDeferred() {
