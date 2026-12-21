@@ -31,5 +31,11 @@
 - 經典模式：沒有任務，單純拚分數
 - 兩種模式的最高分分開記錄
 
+## 音樂與存檔
+- 10 首背景音樂：標題曲、八張檯面各一首、多球曲（放在 `public/audio/`）
+- 音樂播放方式可選：依檯面（多球和終極任務換成多球曲）／只放標題曲／全部輪播／關閉，另有音量
+- 17 個成就、各檯面兩種模式的最高分、累計局數與得分，存在瀏覽器的 localStorage
+- 開場選單有檯面縮圖、玩法說明、成就與紀錄
+
 ## 技術
-React + Vite + TypeScript，three.js 畫面、cannon-es 物理。檯面資料在 `src/game/tables/`，物理在 `src/game/sim/`，規則在 `src/game/rules/`，畫面在 `src/game/render/`。
+React + Vite + TypeScript，three.js 畫面、cannon-es 物理。檯面資料在 `src/game/tables/`，物理在 `src/game/sim/`，規則在 `src/game/rules/`，畫面在 `src/game/render/`，音樂在 `src/game/music.ts`，成就在 `src/game/progress.ts`。

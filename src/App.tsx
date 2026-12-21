@@ -1,10 +1,31 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, RotateCcw, Volume2, VolumeX } from 'lucide-react';
+import { ChevronDown, ChevronUp, Music, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import { gamePause } from './pauseControl';
 import { createEngine, SAVE_PREFIX, type EngineController } from './game/engine';
 import type { RulesStatus, GameMode, GameStats } from './game/rules/Rules';
-import { MISSIONS } from './game/rules/missions';
 import { TABLES } from './game/tables';
+import { music } from './game/music';
+import { recordGame, type Achievement } from './game/progress';
+import StartMenu from './components/StartMenu';
+import GuideModal from './components/GuideModal';
+import RecordsModal from './components/RecordsModal';
+import MusicPanel from './components/MusicPanel';
+
+function loadPref(key: string): string | null {
+  try {
+    return localStorage.getItem(SAVE_PREFIX + key);
+  } catch {
+    return null;
+  }
+}
+
+function savePref(key: string, value: string) {
+  try {
+    localStorage.setItem(SAVE_PREFIX + key, value);
+  } catch {
+    // 無法存就算了
+  }
+}
 
 function formatArcadeScore(val: number): string {
   return String(val).padStart(8, '0');
@@ -37,13 +58,21 @@ export default function App() {
     finalScore: number;
     isNewRecord: boolean;
     stats?: GameStats;
+    fresh?: Achievement[];
   }>({ active: false, finalScore: 0, isNewRecord: false });
   // 開場選模式
   const [menuOpen, setMenuOpen] = useState(true);
-  const [mode, setMode] = useState<GameMode>('mission');
+  const [mode, setMode] = useState<GameMode>(() => (loadPref('last-mode') === 'classic' ? 'classic' : 'mission'));
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const tableIdRef = useRef(tableId);
+  tableIdRef.current = tableId;
   const gameOverRef = useRef(false);
   gameOverRef.current = gameOverState.active || menuOpen;
-  const [isMuted, setIsMuted] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [recordsOpen, setRecordsOpen] = useState(false);
+  const [musicOpen, setMusicOpen] = useState(false);
+  const [isMuted, setIsMuted] = useState(() => loadPref('sfx-muted') === '1');
   const isMutedRef = useRef(false);
   isMutedRef.current = isMuted;
   const [dockCollapsed, setDockCollapsed] = useState(false);
@@ -80,7 +109,11 @@ export default function App() {
       },
       onStatus: (st) => setStatus(st),
       onGameOver: (active, finalScore, isNewRecord, stats) => {
-        setGameOverState({ active, finalScore, isNewRecord, stats });
+        let fresh: Achievement[] | undefined;
+        if (active && stats) {
+          fresh = recordGame({ tableId: tableIdRef.current, mode: modeRef.current, score: finalScore, stats });
+        }
+        setGameOverState({ active, finalScore, isNewRecord, stats, fresh });
         if (!active) setBallsLeft(3);
       },
       onContextLost: (lost) => setContextLost(lost)
@@ -112,7 +145,15 @@ export default function App() {
 
   useEffect(() => {
     engineRef.current?.setMuted(isMuted);
+    savePref('sfx-muted', isMuted ? '1' : '0');
   }, [isMuted]);
+
+  // 背景音樂跟著畫面走：選單和結算放標題曲，遊戲中放檯面曲，多球或終極任務換多球曲
+  const intense = !!status && !status.gameOver && (status.multiball || !!status.wizard);
+  const inGame = !menuOpen && !gameOverState.active && !noWebGL;
+  useEffect(() => {
+    music.setScene(inGame ? tableId : null, inGame && intense);
+  }, [inGame, intense, tableId]);
 
   useEffect(() => {
     const handleToggleDock = (e: KeyboardEvent) => {
@@ -134,20 +175,15 @@ export default function App() {
     setTableId(id);
     setStatus(null);
     setScore(0);
-    try {
-      localStorage.setItem(SAVE_PREFIX + 'last-table', id);
-    } catch {
-      // 無法存就算了
-    }
+    savePref('last-table', id);
   };
 
   const startMode = (m: GameMode) => {
     setMode(m);
+    savePref('last-mode', m);
     setMenuOpen(false);
     engineRef.current?.start(m);
   };
-
-  const missionSet = MISSIONS[tableId];
 
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-[#060816] text-white select-none">
@@ -320,6 +356,17 @@ export default function App() {
 
       {/* Collapsible Bottom Arcade Control Dock */}
       <div className="fixed bottom-3 left-1/2 z-10 flex -translate-x-1/2 flex-col items-center">
+        {musicOpen && !dockCollapsed && (
+          <div className="mb-2 w-[300px] max-w-[92vw] rounded-xl border border-[#ff2ec4]/60 bg-[#0c0a1a]/95 p-2.5 shadow-[0_0_20px_rgba(255,46,196,0.35)]">
+            <div className="mb-1.5 flex items-center justify-between text-[12px] font-extrabold tracking-[1px] text-[#ff8ae2]">
+              <span>背景音樂</span>
+              <button type="button" onClick={() => setMusicOpen(false)} className="cursor-pointer text-slate-400 hover:text-white">
+                關閉
+              </button>
+            </div>
+            <MusicPanel compact />
+          </div>
+        )}
         <button
           type="button"
           onClick={() => setDockCollapsed((v) => !v)}
@@ -387,9 +434,19 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => setMusicOpen((v) => !v)}
+              aria-label="背景音樂設定"
+              title="背景音樂"
+              className={`flex min-h-[40px] min-w-[40px] cursor-pointer items-center justify-center rounded-lg border px-2.5 transition-colors ${musicOpen ? 'border-[#ff2ec4] bg-[#ff2ec4]/20 text-white' : 'border-white/15 bg-white/5 text-slate-200 hover:border-[#ff2ec4]/60 hover:text-[#ff8ae2]'}`}
+            >
+              <Music className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
               onClick={() => setIsMuted((m) => !m)}
-              aria-label={isMuted ? 'Unmute sound' : 'Mute sound'}
-              title={isMuted ? 'Unmute sound' : 'Mute sound'}
+              aria-label={isMuted ? '打開音效' : '關閉音效'}
+              title={isMuted ? '打開音效' : '關閉音效'}
               className="flex min-h-[40px] min-w-[40px] cursor-pointer items-center justify-center rounded-lg border border-white/15 bg-white/5 px-2.5 text-slate-200 transition-colors hover:border-[#00f5d4]/60 hover:text-[#00f5d4]"
             >
               {isMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
@@ -408,64 +465,19 @@ export default function App() {
         )}
       </div>
 
-      {/* 開場：選模式 */}
+      {/* 開場：選檯面與模式 */}
       {menuOpen && !noWebGL && (
-        <div role="dialog" aria-modal="true" className="fixed inset-0 z-20 flex items-center justify-center bg-[#05040e]/80 p-4">
-          <div className="modal-scanlines max-h-[94vh] w-full max-w-[480px] overflow-y-auto rounded-2xl border-[3px] border-[#ffbe0b] px-6 py-7 text-center shadow-[0_0_42px_rgba(255,0,128,0.45)]">
-            <h2 className="font-arcade-display text-[34px] leading-none font-bold tracking-[3px] text-[#ff2ec4] [text-shadow:0_0_10px_#ff009d,0_0_26px_rgba(255,0,157,0.8)]">
-              NEON STRIKE 3D
-            </h2>
-            <div className="mt-1 mb-4 text-sm font-bold tracking-[4px] text-[#9be7ff]">霓虹彈珠傳說</div>
-            <div className="mb-1 text-left text-[11px] font-bold tracking-[2px] text-slate-400">選擇檯面</div>
-            <div className="mb-4 grid grid-cols-2 gap-2">
-              {TABLES.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => pickTable(t.id)}
-                  className={`cursor-pointer rounded-lg border-2 px-2 py-2 text-left transition-colors ${
-                    t.id === tableId ? 'border-[#ff2ec4] bg-[#ff2ec4]/20' : 'border-white/15 bg-white/5 hover:border-white/40'
-                  }`}
-                >
-                  <div className="text-sm font-extrabold text-white">{t.name}</div>
-                  <div className="text-[10px] font-bold tracking-[1.5px] text-slate-400">{t.nameEn}</div>
-                </button>
-              ))}
-            </div>
-            <div className="mb-1 text-left text-[11px] font-bold tracking-[2px] text-slate-400">選擇模式</div>
-            <div className="flex flex-col gap-3">
-              <button
-                type="button"
-                onClick={() => startMode('mission')}
-                className="cursor-pointer rounded-xl border-2 border-[#ffbe0b] bg-[#ffbe0b]/15 px-4 py-3 text-left transition-colors hover:bg-[#ffbe0b]/25"
-              >
-                <div className="text-base font-extrabold text-[#ffe066]">任務模式</div>
-                <div className="mt-1 text-xs text-slate-300">
-                  依序完成 {missionSet?.missions.length ?? 5} 個任務，全部完成進入終極任務「{missionSet?.wizard.name}」。
-                </div>
-                {missionSet && (
-                  <ol className="mt-2 grid grid-cols-1 gap-0.5 text-[11px] text-slate-400 sm:grid-cols-2">
-                    {missionSet.missions.map((m, i) => (
-                      <li key={m.name}>
-                        {i + 1}. {m.name}
-                      </li>
-                    ))}
-                  </ol>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => startMode('classic')}
-                className="cursor-pointer rounded-xl border-2 border-[#00f5d4]/70 bg-[#00f5d4]/10 px-4 py-3 text-left transition-colors hover:bg-[#00f5d4]/20"
-              >
-                <div className="text-base font-extrabold text-[#b8fff5]">經典模式</div>
-                <div className="mt-1 text-xs text-slate-300">沒有任務，3 顆球單純拚最高分。</div>
-              </button>
-            </div>
-            <div className="mt-4 text-[11px] text-slate-400">A／D 左右擋板 · 按住 S 或空白鍵蓄力發射 · P 暫停</div>
-          </div>
-        </div>
+        <StartMenu
+          tableId={tableId}
+          lastMode={mode}
+          onPickTable={pickTable}
+          onStart={startMode}
+          onGuide={() => setGuideOpen(true)}
+          onRecords={() => setRecordsOpen(true)}
+        />
       )}
+      {guideOpen && <GuideModal onClose={() => setGuideOpen(false)} />}
+      {recordsOpen && <RecordsModal onClose={() => setRecordsOpen(false)} />}
 
       {/* 任務面板 */}
       {status && !status.gameOver && !menuOpen && (status.mission || status.wizard) && (
@@ -509,7 +521,7 @@ export default function App() {
           aria-labelledby="gameover-title"
           className="fixed inset-0 z-20 flex items-center justify-center bg-[#05040e]/85 p-4"
         >
-          <div className="modal-scanlines w-full max-w-[430px] rounded-2xl border-[3px] border-[#ffbe0b] px-7 py-9 text-center shadow-[0_0_42px_rgba(255,0,128,0.45),0_0_22px_rgba(255,190,11,0.4),inset_0_0_26px_rgba(0,0,0,0.8)]">
+          <div className="modal-scanlines max-h-[94vh] w-full max-w-[430px] overflow-y-auto rounded-2xl border-[3px] border-[#ffbe0b] px-7 py-7 text-center shadow-[0_0_42px_rgba(255,0,128,0.45),0_0_22px_rgba(255,190,11,0.4),inset_0_0_26px_rgba(0,0,0,0.8)]">
             <h2
               id="gameover-title"
               className="font-arcade-display mb-2 text-[42px] leading-none font-bold tracking-[4px] text-[#ff2ec4] [text-shadow:0_0_10px_#ff009d,0_0_28px_rgba(255,0,157,0.85),3px_3px_0_#1f0429]"
@@ -550,6 +562,18 @@ export default function App() {
               </div>
             )}
 
+            {gameOverState.fresh && gameOverState.fresh.length > 0 && (
+              <div className="mb-4 rounded-lg border border-[#7cff6b]/60 bg-[#7cff6b]/10 px-3 py-2 text-left">
+                <div className="mb-1 text-[12px] font-extrabold tracking-[1.5px] text-[#7cff6b]">新成就！</div>
+                {gameOverState.fresh.map((a) => (
+                  <div key={a.id} className="text-[13px] text-slate-100">
+                    ★ <span className="font-bold">{a.name}</span>
+                    <span className="text-slate-400"> · {a.desc}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
             <div className="flex flex-col items-center gap-2.5">
               <button
                 type="button"
@@ -567,6 +591,13 @@ export default function App() {
                 className="cursor-pointer rounded-full border border-white/30 px-5 py-2 text-xs font-bold text-slate-200 hover:border-[#00f5d4] hover:text-[#00f5d4]"
               >
                 換檯面／模式
+              </button>
+              <button
+                type="button"
+                onClick={() => setRecordsOpen(true)}
+                className="cursor-pointer text-xs font-bold text-[#ffe066] underline-offset-2 hover:underline"
+              >
+                看成就與紀錄
               </button>
             </div>
           </div>

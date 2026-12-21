@@ -5,6 +5,14 @@ import type { TableDef } from '../tables/types';
 export const FLOOR = { x0: -6.3, z0: -12.5, w: 12.6, d: 24.4 };
 
 export function createPlayfieldTexture(def: TableDef, maxAniso: number): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(drawPlayfieldCanvas(def));
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.max(1, maxAniso);
+  return tex;
+}
+
+/** 畫出檯面底圖（給 3D 材質，也給選單縮圖） */
+export function drawPlayfieldCanvas(def: TableDef): HTMLCanvasElement {
   const W = 1024;
   const H = 2048;
   const canvas = document.createElement('canvas');
@@ -403,10 +411,7 @@ export function createPlayfieldTexture(def: TableDef, maxAniso: number): THREE.C
   ctx.fillText(def.nameEn, 0, 0);
   ctx.restore();
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = Math.max(1, maxAniso);
-  return tex;
+  return canvas;
 }
 
 /** 文字貼圖（燈號上的字） */

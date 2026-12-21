@@ -27,6 +27,8 @@ export interface GameStats {
   bestCombo: number;
   ramps: number;
   multiballs: number;
+  superJackpots: number;
+  maxMultiplier: number;
 }
 
 export interface RulesStatus {
@@ -90,7 +92,7 @@ export class Rules implements SimHooks {
   missionProgress = 0;
   round = 1;
   wizardUntil = 0;
-  stats: GameStats = { missionsDone: 0, wizards: 0, jackpots: 0, bestCombo: 0, ramps: 0, multiballs: 0 };
+  stats: GameStats = { missionsDone: 0, wizards: 0, jackpots: 0, bestCombo: 0, ramps: 0, multiballs: 0, superJackpots: 0, maxMultiplier: 1 };
   deferred: Array<{ when: () => boolean; run: () => void }> = [];
   private bannerUntil = 0;
   private cb: RulesCallbacks;
@@ -138,7 +140,7 @@ export class Rules implements SimHooks {
     this.missionProgress = 0;
     this.round = 1;
     this.wizardUntil = 0;
-    this.stats = { missionsDone: 0, wizards: 0, jackpots: 0, bestCombo: 0, ramps: 0, multiballs: 0 };
+    this.stats = { missionsDone: 0, wizards: 0, jackpots: 0, bestCombo: 0, ramps: 0, multiballs: 0, superJackpots: 0, maxMultiplier: 1 };
     this.deferred.length = 0;
     this.sim.resetAll();
     this.cb.onScore(0, false);
@@ -344,6 +346,7 @@ export class Rules implements SimHooks {
     if (this.lanes.every(Boolean)) {
       this.lanes = this.lanes.map(() => false);
       this.multiplier = Math.min(5, this.multiplier + 1);
+      this.stats.maxMultiplier = Math.max(this.stats.maxMultiplier, this.multiplier);
       const hasMagnet = this.def.magnets.length > 0;
       this.magnetReady = hasMagnet;
       this.add(5000);
@@ -406,6 +409,7 @@ export class Rules implements SimHooks {
       this.add(v);
       this.superLit = false;
       this.stats.jackpots += 1;
+      this.stats.superJackpots += 1;
       this.banner(`SUPER JACKPOT！+${v.toLocaleString()}`, 'big', 3);
       this.cb.onSound('jackpot');
       this.sim.fx.push({ kind: 'shake', amount: 0.45 });
