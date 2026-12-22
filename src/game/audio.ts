@@ -1,12 +1,30 @@
+/** 每張檯面新版外觀的撞擊聲調整：喀聲音高、咚聲音高、餘音的音高／長度／音量 */
+interface HitKit {
+  click: number;
+  thump: number;
+  ring: [number, number, number];
+}
+
+const HIT_KITS: Record<string, HitKit> = {
+  'neon-city': { click: 1, thump: 1, ring: [1040, 0.2, 0.07] },
+  'space-station': { click: 1.25, thump: 1.15, ring: [1480, 0.34, 0.06] },
+  'deep-sea': { click: 0.45, thump: 0.8, ring: [430, 0.3, 0.09] },
+  'lava-temple': { click: 0.6, thump: 0.72, ring: [260, 0.18, 0.08] },
+  'haunted-castle': { click: 0.75, thump: 0.85, ring: [330, 0.4, 0.07] },
+  jungle: { click: 0.55, thump: 1.3, ring: [210, 0.14, 0.12] },
+  'ice-field': { click: 1.5, thump: 1.1, ring: [2350, 0.42, 0.05] },
+  'steam-factory': { click: 0.9, thump: 0.9, ring: [690, 0.36, 0.08] }
+};
+
 export class ArcadeAudio {
   private ctx: AudioContext | null = null;
   private muted = false;
-  private kit: 'classic' | 'city' = 'classic';
+  private kit: HitKit | null = null;
   private noiseBuf: AudioBuffer | null = null;
 
-  /** 霓虹都市新版用比較像真實機台的撞擊聲 */
-  public setKit(kit: 'classic' | 'city'): void {
-    this.kit = kit;
+  /** 新版外觀用比較像真實機台的撞擊聲；null = 原版音效 */
+  public setKit(tableId: string | null): void {
+    this.kit = tableId ? HIT_KITS[tableId] ?? HIT_KITS['neon-city'] : null;
   }
 
   /** 撞擊聲：短噪音（喀）加低頻衰減（咚），依位置分左右聲道 */
@@ -72,14 +90,17 @@ export class ArcadeAudio {
     }
   }
 
-  private playCity(name: string, pan: number): boolean {
+  private playKitHit(k: HitKit, name: string, pan: number): boolean {
     const v = 0.94 + Math.random() * 0.12;
+    const c = (f: number, d: number, vol: number): [number, number, number] => [f * k.click, d, vol];
+    const t = (a: number, b: number, d: number, vol: number): [number, number, number, number] => [a * k.thump, b * k.thump, d, vol];
+    const [rf, rd, rv] = k.ring;
     switch (name) {
-      case 'bumper': this.playHit({ click: [2600, 0.04, 0.3], thump: [190 * v, 62, 0.16, 0.34], ring: [1040 * v, 0.2, 0.07], pan }); return true;
-      case 'sling': this.playHit({ click: [3400, 0.03, 0.26], thump: [260 * v, 95, 0.09, 0.22], pan }); return true;
-      case 'drop': this.playHit({ click: [1500, 0.05, 0.3], thump: [150, 70, 0.12, 0.26], ring: [620, 0.12, 0.05], pan }); return true;
-      case 'kickback': this.playHit({ click: [1800, 0.05, 0.28], thump: [130, 55, 0.2, 0.34], pan }); return true;
-      case 'saucer': this.playHit({ click: [900, 0.06, 0.22], thump: [120, 48, 0.26, 0.32], pan }); return true;
+      case 'bumper': this.playHit({ click: c(2600, 0.04, 0.3), thump: t(190 * v, 62, 0.16, 0.34), ring: [rf * v, rd, rv], pan }); return true;
+      case 'sling': this.playHit({ click: c(3400, 0.03, 0.26), thump: t(260 * v, 95, 0.09, 0.22), pan }); return true;
+      case 'drop': this.playHit({ click: c(1500, 0.05, 0.3), thump: t(150, 70, 0.12, 0.26), ring: [rf * 0.6, rd * 0.6, rv * 0.7], pan }); return true;
+      case 'kickback': this.playHit({ click: c(1800, 0.05, 0.28), thump: t(130, 55, 0.2, 0.34), pan }); return true;
+      case 'saucer': this.playHit({ click: c(900, 0.06, 0.22), thump: t(120, 48, 0.26, 0.32), pan }); return true;
       default: return false;
     }
   }
@@ -140,7 +161,7 @@ export class ArcadeAudio {
   }
 
   public playFlipper(pan = 0): void {
-    if (this.kit === 'city') {
+    if (this.kit) {
       this.playHit({ click: [2100, 0.028, 0.26], thump: [150, 58, 0.075, 0.26], pan });
       return;
     }
@@ -222,7 +243,7 @@ export class ArcadeAudio {
   }
 
   public play(name: string, pan = 0): void {
-    if (this.kit === 'city' && this.playCity(name, pan)) return;
+    if (this.kit && this.playKitHit(this.kit, name, pan)) return;
     switch (name) {
       case 'bumper': return this.playBumper();
       case 'sling': return this.playSling();

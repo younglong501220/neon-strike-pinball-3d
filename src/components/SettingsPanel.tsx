@@ -9,7 +9,7 @@ interface Props {
   level: QualityLevel | null;
   onQuality: (q: QualityPref) => void;
   compact?: boolean;
-  /** 只有霓虹都市有新版外觀；其他檯面不傳 */
+  /** 這張檯面有新版外觀時才傳 */
   look?: Look;
   onLook?: (l: Look) => void;
 }
@@ -89,7 +89,7 @@ export default function SettingsPanel({ quality, level, onQuality, compact = fal
       <div className="mt-1 text-[11px] text-slate-400">{QUALITY_OPTIONS.find((q) => q.id === quality)?.desc}</div>
       {look && onLook && (
         <>
-          <div className="mt-3 mb-1 text-[12px] font-extrabold tracking-[1px] text-[#ffd166]">霓虹都市外觀</div>
+          <div className="mt-3 mb-1 text-[12px] font-extrabold tracking-[1px] text-[#ffd166]">檯面外觀</div>
           <div className="grid grid-cols-2 gap-1.5">
             {([['new', '新版'], ['classic', '原版']] as const).map(([id, name]) => (
               <button
@@ -105,7 +105,7 @@ export default function SettingsPanel({ quality, level, onQuality, compact = fal
               </button>
             ))}
           </div>
-          <div className="mt-1 text-[11px] text-slate-400">隨時可以切換比較，玩法和計分都一樣。</div>
+          <div className="mt-1 text-[11px] text-slate-400">隨時可以切換比較，玩法和計分都一樣。每張檯面分開記。</div>
         </>
       )}
       <div className="mt-3 flex flex-wrap gap-1.5">

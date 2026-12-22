@@ -87,7 +87,7 @@ export default function App() {
   const [touch] = useState(() => isTouchDevice());
   const [layout, setLayout] = useState<Layout>(() => computeLayout(isTouchDevice()));
   const [quality, setQuality] = useState<QualityPref>(() => loadQualityPref());
-  const [look, setLook] = useState<Look>(() => loadLook());
+  const [look, setLook] = useState<Look>(() => loadLook(tableId));
   const [qualityLevel, setQualityLevel] = useState<QualityLevel | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -313,6 +313,7 @@ export default function App() {
   const pickTable = (id: string) => {
     if (id === tableId) return;
     setTableId(id);
+    setLook(loadLook(id));
     setStatus(null);
     setScore(0);
     savePref('last-table', id);

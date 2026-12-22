@@ -46,6 +46,10 @@
 ## 技術
 React + Vite + TypeScript，three.js 畫面、cannon-es 物理。檯面資料在 `src/game/tables/`，物理在 `src/game/sim/`，規則在 `src/game/rules/`，畫面在 `src/game/render/`，音樂在 `src/game/music.ts`，成就在 `src/game/progress.ts`。
 
-## 霓虹都市新版外觀
-霓虹都市有一套獨立的外觀（`src/game/render/NeonCityRenderer.ts`）：會發光的霓虹、濕街道倒影、機台下方的夜城、鋼珠拖尾與新的撞擊聲。物理、計分和其他七張檯面不變。
-在「音樂與畫質」設定裡可以切換「新版／原版」，遊戲進行中也能切。
+## 新版外觀
+八張檯面都有「新版」外觀：會發光的燈、檯面倒影、機台外的 3D 場景、主題凸塊、鋼珠拖尾和各自的撞擊聲。物理和計分與原版完全相同。
+在「音樂與畫質」設定裡可以切換「新版／原版」，每張檯面分開記，遊戲進行中也能切。
+
+- 共用的畫面程式：`src/game/render/SkinRenderer.ts`
+- 每張檯面的主題（顏色、檯面畫、背景、凸塊）：`src/game/render/skins/`
+- 原版外觀：`src/game/render/TableRenderer.ts`

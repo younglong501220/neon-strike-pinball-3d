@@ -4,68 +4,21 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { InsertDef } from '../tables/types';
 import type { RulesStatus } from '../rules/Rules';
 import type { QualityLevel } from '../quality';
 import { BALL_RADIUS, PLUNGER_SPAWN, PLUNGER_REST_Z, type FxEvent } from '../sim/Simulation';
 import { TableRenderer, type InsertObj } from './TableRenderer';
 import { FLOOR } from './playfield';
-import { drawCityArt } from './neonCityArt';
-import { cityTowers, cornerTowers, makeStreets, makeTowers } from './neonCityBackdrop';
+import { at, bar, Batch, hdr, type BumperLook, type FrameState, type SceneKit, type Skin } from './skins/kit';
+import { SKINS } from './skins';
 
-// 霓虹都市的新版外觀：雨夜街道檯面、會發光的霓虹、真正的倒影、機台下方的城市。
+// 新版外觀：會發光的燈、真正的倒影、機台外的場景。每張檯面的主題（顏色、檯面畫、背景、凸塊）寫在 skins/。
 // 只換畫面；球怎麼滾、怎麼計分都和原版一樣（共用同一個 Simulation 與 Rules）。
 
-const CYAN = 0x00c4f5;
-const PINK = 0xff2ab8;
-const AMBER = 0xffa51f;
 const SPARKS = 260;
 const TRAIL = 16;
 const GUIDE_H = 0.72;
-
-/** 超過 1 的亮度才會產生光暈 */
-const hdr = (c: number, k: number) => new THREE.Color(c).multiplyScalar(k);
-
-/** 把同材質的靜態零件合成一塊，減少繪製次數 */
-class Batch {
-  private map = new Map<THREE.Material, { geos: THREE.BufferGeometry[]; shadow: boolean }>();
-
-  add(mat: THREE.Material, geo: THREE.BufferGeometry, m?: THREE.Matrix4, shadow = false) {
-    let g = geo.index ? geo.toNonIndexed() : geo;
-    if (g !== geo) geo.dispose();
-    for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'uv') g.deleteAttribute(k);
-    if (m) g = g.applyMatrix4(m);
-    const e = this.map.get(mat) ?? { geos: [], shadow: false };
-    e.geos.push(g);
-    e.shadow ||= shadow;
-    this.map.set(mat, e);
-  }
-
-  flush(scene: THREE.Object3D) {
-    for (const [mat, e] of this.map) {
-      const merged = mergeGeometries(e.geos, false);
-      e.geos.forEach((g) => g.dispose());
-      if (!merged) continue;
-      const mesh = new THREE.Mesh(merged, mat);
-      mesh.castShadow = e.shadow;
-      mesh.receiveShadow = e.shadow;
-      scene.add(mesh);
-    }
-    this.map.clear();
-  }
-}
-
-const at = (x: number, y: number, z: number, yaw = 0) => new THREE.Matrix4().makeRotationY(yaw).setPosition(x, y, z);
-
-/** 兩端圓頭的長條（從 a 到 b，底在 y0） */
-function bar(batch: Batch, mat: THREE.Material, a: [number, number], b: [number, number], t: number, y0: number, h: number, shadow = false) {
-  const dx = b[0] - a[0];
-  const dz = b[1] - a[1];
-  const len = Math.hypot(dx, dz);
-  batch.add(mat, new THREE.BoxGeometry(len, h, t), at((a[0] + b[0]) / 2, y0 + h / 2, (a[1] + b[1]) / 2, Math.atan2(-dz, dx)), shadow);
-  for (const p of [a, b]) batch.add(mat, new THREE.CylinderGeometry(t / 2, t / 2, h, 14), at(p[0], y0 + h / 2, p[1]), shadow);
-}
 
 function softDot(): THREE.Texture {
   const c = document.createElement('canvas');
@@ -113,7 +66,8 @@ const WET_SHADER = {
   uniforms: {
     color: { value: null as THREE.Color | null },
     tDiffuse: { value: null as THREE.Texture | null },
-    textureMatrix: { value: null as THREE.Matrix4 | null }
+    textureMatrix: { value: null as THREE.Matrix4 | null },
+    uWet: { value: new THREE.Vector3(0.16, 0.42, 1) }
   },
   vertexShader: /* glsl */ `
     uniform mat4 textureMatrix;
@@ -126,6 +80,7 @@ const WET_SHADER = {
     }`,
   fragmentShader: /* glsl */ `
     uniform vec3 color;
+    uniform vec3 uWet;
     uniform sampler2D tDiffuse;
     varying vec4 vUvP;
     varying vec2 vPos;
@@ -139,7 +94,7 @@ const WET_SHADER = {
       vec2 uv = vUvP.xy / vUvP.w;
       float puddle = smoothstep(0.35, 0.75, n(vPos * 0.75) * 0.65 + n(vPos * 2.1 + 7.0) * 0.35);
       float rough = mix(0.0065, 0.0026, puddle);
-      uv += (vec2(n(vPos * 2.6), n(vPos * 2.6 + 31.0)) - 0.5) * rough * 0.9;
+      uv += (vec2(n(vPos * 2.6), n(vPos * 2.6 + 31.0)) - 0.5) * rough * 0.9 * uWet.z;
       vec3 c = texture2D(tDiffuse, uv).rgb * 0.28;
       c += texture2D(tDiffuse, uv + vec2(rough, 0.0)).rgb * 0.14;
       c += texture2D(tDiffuse, uv - vec2(rough, 0.0)).rgb * 0.14;
@@ -148,20 +103,34 @@ const WET_SHADER = {
       c += texture2D(tDiffuse, uv + rough * vec2(0.7, 1.4)).rgb * 0.08;
       c += texture2D(tDiffuse, uv - rough * vec2(0.7, 1.4)).rgb * 0.08;
       c = min(c, vec3(2.0));
-      gl_FragColor = vec4(c * color * mix(0.16, 0.42, puddle) * smoothstep(-11.9, -11.0, vPos.y), 1.0);
+      gl_FragColor = vec4(c * color * mix(uWet.x, uWet.y, puddle) * smoothstep(-11.9, -11.0, vPos.y), 1.0);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
     }`
 };
 
-/** 霓虹招牌的字：用線段拼，不靠字型 */
+/** 招牌的字：用線段拼，不靠字型 */
 const STROKES: Record<string, Array<Array<[number, number]>>> = {
-  N: [[[0, 0], [0, 1], [0.62, 0], [0.62, 1]]],
-  E: [[[0.58, 1], [0, 1], [0, 0], [0.58, 0]], [[0, 0.5], [0.46, 0.5]]],
-  O: [[[0.12, 0], [0, 0.14], [0, 0.86], [0.12, 1], [0.54, 1], [0.66, 0.86], [0.66, 0.14], [0.54, 0], [0.12, 0]]],
+  A: [[[0, 0], [0.31, 1], [0.62, 0]], [[0.12, 0.36], [0.5, 0.36]]],
   C: [[[0.62, 0.86], [0.5, 1], [0.12, 1], [0, 0.86], [0, 0.14], [0.12, 0], [0.5, 0], [0.62, 0.14]]],
+  D: [[[0, 0], [0, 1], [0.44, 1], [0.64, 0.8], [0.64, 0.2], [0.44, 0], [0, 0]]],
+  E: [[[0.58, 1], [0, 1], [0, 0], [0.58, 0]], [[0, 0.5], [0.46, 0.5]]],
+  F: [[[0.58, 1], [0, 1], [0, 0]], [[0, 0.5], [0.46, 0.5]]],
+  G: [[[0.62, 0.86], [0.5, 1], [0.12, 1], [0, 0.86], [0, 0.14], [0.12, 0], [0.5, 0], [0.64, 0.14], [0.64, 0.46], [0.36, 0.46]]],
+  H: [[[0, 0], [0, 1]], [[0.62, 0], [0.62, 1]], [[0, 0.5], [0.62, 0.5]]],
   I: [[[0.05, 0], [0.05, 1]]],
+  J: [[[0.56, 1], [0.56, 0.16], [0.42, 0], [0.14, 0], [0, 0.16], [0, 0.3]]],
+  L: [[[0, 1], [0, 0], [0.56, 0]]],
+  M: [[[0, 0], [0, 1], [0.33, 0.42], [0.66, 1], [0.66, 0]]],
+  N: [[[0, 0], [0, 1], [0.62, 0], [0.62, 1]]],
+  O: [[[0.12, 0], [0, 0.14], [0, 0.86], [0.12, 1], [0.54, 1], [0.66, 0.86], [0.66, 0.14], [0.54, 0], [0.12, 0]]],
+  P: [[[0, 0], [0, 1], [0.46, 1], [0.62, 0.86], [0.62, 0.6], [0.46, 0.46], [0, 0.46]]],
+  Q: [[[0.12, 0], [0, 0.14], [0, 0.86], [0.12, 1], [0.54, 1], [0.66, 0.86], [0.66, 0.14], [0.54, 0], [0.12, 0]], [[0.42, 0.26], [0.7, -0.06]]],
+  R: [[[0, 0], [0, 1], [0.46, 1], [0.62, 0.86], [0.62, 0.62], [0.46, 0.48], [0, 0.48]], [[0.32, 0.48], [0.64, 0]]],
+  S: [[[0.6, 0.86], [0.48, 1], [0.12, 1], [0, 0.86], [0, 0.64], [0.12, 0.52], [0.5, 0.48], [0.62, 0.36], [0.62, 0.14], [0.5, 0], [0.12, 0], [0, 0.14]]],
   T: [[[0, 1], [0.64, 1]], [[0.32, 1], [0.32, 0]]],
+  U: [[[0, 1], [0, 0.14], [0.12, 0], [0.5, 0], [0.62, 0.14], [0.62, 1]]],
+  V: [[[0, 1], [0.32, 0], [0.64, 1]]],
   Y: [[[0, 1], [0.32, 0.5], [0.64, 1]], [[0.32, 0.5], [0.32, 0]]]
 };
 
@@ -178,7 +147,8 @@ interface Shock {
   size: number;
 }
 
-export class NeonCityRenderer extends TableRenderer {
+export class SkinRenderer extends TableRenderer {
+  private skin: Skin = SKINS[this.def.id];
   private batch = new Batch();
   private dot!: THREE.Texture;
   private renderer!: THREE.WebGLRenderer;
@@ -190,12 +160,11 @@ export class NeonCityRenderer extends TableRenderer {
   private level: QualityLevel = 'high';
   private size = { w: 1, h: 1, pr: 1 };
 
-  private towers: THREE.ShaderMaterial[] = [];
-  private streetTime = { value: 0 };
+  private backdrop: (s: FrameState) => void = () => {};
   private rampMats: THREE.ShaderMaterial[] = [];
   private portals: THREE.MeshBasicMaterial[] = [];
   private railMats: THREE.MeshBasicMaterial[] = [];
-  private bumperFx: Array<{ group: THREE.Group; body: THREE.MeshStandardMaterial; cap: THREE.MeshBasicMaterial; rims: THREE.MeshBasicMaterial; skirt: THREE.Mesh; neon: THREE.Color; halo: THREE.MeshBasicMaterial }> = [];
+  private bumperFx: Array<{ group: THREE.Group; look: BumperLook; rims: THREE.MeshBasicMaterial; skirt: THREE.Mesh; neon: THREE.Color; halo: THREE.MeshBasicMaterial }> = [];
   private flipperGlow: Array<{ rubber: THREE.MeshStandardMaterial; stripe: THREE.MeshBasicMaterial }> = [];
   private slingFx: Array<{ rubber: THREE.MeshBasicMaterial; edge: THREE.MeshBasicMaterial; mesh: THREE.Mesh; nx: number; nz: number; x: number; z: number; color: number }> = [];
   private tubes: THREE.MeshBasicMaterial[] = [];
@@ -231,7 +200,7 @@ export class NeonCityRenderer extends TableRenderer {
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.18;
     const scene = this.scene;
-    const fog = new THREE.Color(0x0a0620);
+    const fog = new THREE.Color(this.skin.fog);
     scene.background = fog;
     scene.environmentIntensity = 0.55;
     this.dot = softDot();
@@ -240,8 +209,8 @@ export class NeonCityRenderer extends TableRenderer {
     const rnd = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
 
     // ---- 燈光：暗的環境、一盞有影子的主燈、左青右桃的彩色燈
-    scene.add(new THREE.HemisphereLight(0x5a6cff, 0x1a0828, 0.42));
-    const key = new THREE.DirectionalLight(0xdfe6ff, 1.75);
+    scene.add(new THREE.HemisphereLight(...this.skin.hemi));
+    const key = new THREE.DirectionalLight(this.skin.key, this.skin.keyPower ?? 1.75);
     key.position.set(-7, 25, 5);
     key.castShadow = true;
     Object.assign(key.shadow.camera, { near: 5, far: 50, left: -10, right: 10, top: 15, bottom: -15 });
@@ -257,9 +226,9 @@ export class NeonCityRenderer extends TableRenderer {
       scene.add(l);
       this.ambient.push({ light: l, base: i });
     };
-    lamp(CYAN, 26, -5.2, 2.6, -1.5, 15);
-    lamp(PINK, 28, 4.6, 2.8, -3, 15);
-    lamp(0xff8a3c, 8, -0.6, 3.6, 10.6, 12);
+    lamp(this.skin.left, this.skin.lamps[0], -5.2, 2.6, -1.5, 15);
+    lamp(this.skin.right, this.skin.lamps[1], 4.6, 2.8, -3, 15);
+    lamp(this.skin.bottomLamp, this.skin.lamps[2], -0.6, 3.6, 10.6, 12);
     for (let i = 0; i < 2; i++) {
       const light = new THREE.PointLight(0xffffff, 0, 9, 1.6);
       light.position.set(0, 1.6, 0);
@@ -267,14 +236,15 @@ export class NeonCityRenderer extends TableRenderer {
       this.impact.push({ light, life: 0 });
     }
 
-    // ---- 檯面外的城市
-    const city = makeTowers(cityTowers(rnd), 0.62, 0.36, fog, [30, 66]);
-    const corners = makeTowers(cornerTowers(rnd), 0.13, 1.15, fog, [200, 300]);
-    scene.add(city, corners);
-    this.towers.push(city.material as THREE.ShaderMaterial, corners.material as THREE.ShaderMaterial);
-    const streets = makeStreets(rnd, fog);
-    this.streetTime = streets.time;
-    scene.add(streets.group);
+    // ---- 檯面外的場景
+    this.kit = {
+      scene, fog, rnd, batch: this.batch, chrome: this.chrome, dot: this.dot,
+      own: (t) => {
+        this.textures.push(t);
+        return t;
+      }
+    };
+    this.backdrop = this.skin.backdrop(this.kit);
 
     this.buildFloor(renderer);
     this.buildCabinet();
@@ -307,6 +277,7 @@ export class NeonCityRenderer extends TableRenderer {
     }
   }
 
+  private kit!: SceneKit;
   private redraws: Array<() => void> = [];
 
   private label(text: string, w = 256, h = 128, px = 96): THREE.CanvasTexture {
@@ -333,7 +304,7 @@ export class NeonCityRenderer extends TableRenderer {
 
   private buildFloor(renderer: THREE.WebGLRenderer) {
     const big = renderer.capabilities.maxTextureSize >= 4096 && !matchMedia('(pointer: coarse)').matches;
-    const art = drawCityArt(this.def, big ? 1536 : 1024);
+    const art = this.skin.art(this.def, big ? 1536 : 1024);
     const mk = (c: HTMLCanvasElement) => {
       const t = new THREE.CanvasTexture(c);
       t.colorSpace = THREE.SRGBColorSpace;
@@ -351,8 +322,9 @@ export class NeonCityRenderer extends TableRenderer {
     floor.receiveShadow = true;
     this.scene.add(floor);
 
-    const wet = new Reflector(geo.clone(), { textureWidth: 512, textureHeight: 512, multisample: 0, clipBias: 0.001, shader: WET_SHADER, color: 0xffffff });
+    const wet = new Reflector(geo.clone(), { textureWidth: 512, textureHeight: 512, multisample: 0, clipBias: 0.001, shader: WET_SHADER, color: this.skin.wet.tint });
     const m = wet.material as THREE.ShaderMaterial;
+    m.uniforms.uWet.value = new THREE.Vector3(this.skin.wet.min, this.skin.wet.max, this.skin.wet.wobble);
     m.transparent = true;
     m.blending = THREE.AdditiveBlending;
     m.depthWrite = false;
@@ -364,12 +336,12 @@ export class NeonCityRenderer extends TableRenderer {
     this.wet = wet;
   }
 
-  private darkMetal = new THREE.MeshStandardMaterial({ color: 0x23264a, roughness: 0.34, metalness: 0.85 });
-  private blackMetal = new THREE.MeshStandardMaterial({ color: 0x0d0e1f, roughness: 0.42, metalness: 0.8 });
+  private darkMetal = new THREE.MeshStandardMaterial({ color: this.skin.wall, roughness: 0.34, metalness: 0.85 });
+  private blackMetal = new THREE.MeshStandardMaterial({ color: this.skin.body, roughness: 0.42, metalness: 0.8 });
   private chrome = new THREE.MeshStandardMaterial({ color: 0xe6ecff, roughness: 0.16, metalness: 1 });
-  private cyanLine = new THREE.MeshBasicMaterial({ color: hdr(CYAN, 1.0) });
-  private pinkLine = new THREE.MeshBasicMaterial({ color: hdr(PINK, 1.25) });
-  private amberLine = new THREE.MeshBasicMaterial({ color: hdr(AMBER, 1.1) });
+  private cyanLine = new THREE.MeshBasicMaterial({ color: hdr(this.skin.left, 1.0) });
+  private pinkLine = new THREE.MeshBasicMaterial({ color: hdr(this.skin.right, 1.25) });
+  private amberLine = new THREE.MeshBasicMaterial({ color: hdr(this.skin.accent, 1.1) });
 
   private buildCabinet() {
     const cz = FLOOR.z0 + FLOOR.d / 2;
@@ -422,7 +394,7 @@ export class NeonCityRenderer extends TableRenderer {
         const ang = (i / 22) * (Math.PI / 2 - 0.03);
         pts.push(new THREE.Vector3(a.cx + s * Math.cos(ang) * (a.r + 0.22), h + 0.12, a.cz - Math.sin(ang) * (a.r + 0.22)));
       }
-      const mat = new THREE.MeshBasicMaterial({ color: hdr(s < 0 ? CYAN : PINK, 1.6) });
+      const mat = new THREE.MeshBasicMaterial({ color: hdr(s < 0 ? this.skin.left : this.skin.right, 1.6) });
       this.scene.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 150, 0.085, 8, false), mat));
       this.tubes.push(mat);
     }
@@ -443,7 +415,7 @@ export class NeonCityRenderer extends TableRenderer {
     this.bulbs.frustumCulled = false;
     this.scene.add(this.bulbs);
 
-    this.gateMat = new THREE.MeshStandardMaterial({ color: PINK, emissive: PINK, emissiveIntensity: 1.1, transparent: true, opacity: 0.2 });
+    this.gateMat = new THREE.MeshStandardMaterial({ color: this.skin.gate, emissive: this.skin.gate, emissiveIntensity: 1.1, transparent: true, opacity: 0.2 });
     const gate = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.7, 3.8), this.gateMat);
     gate.position.set(4.65, 0.45, -7.85);
     this.scene.add(gate);
@@ -459,99 +431,30 @@ export class NeonCityRenderer extends TableRenderer {
   }
 
   protected buildBumpers() {
-    // 凸塊做成三棟圓形霓虹大樓：窗戶、鍍鉻壓環、發光圓頂
-    const wc = document.createElement('canvas');
-    wc.width = 256;
-    wc.height = 64;
-    const wx = wc.getContext('2d')!;
-    wx.fillStyle = '#1a1a1a';
-    wx.fillRect(0, 0, 256, 64);
-    for (let i = 0; i < 16; i++) for (let j = 0; j < 3; j++) {
-      wx.fillStyle = (i * 7 + j * 5) % 4 === 0 ? '#555' : '#fff';
-      wx.fillRect(i * 16 + 3, j * 20 + 5, 10, 13);
-    }
-    const win = new THREE.CanvasTexture(wc);
-    win.wrapS = THREE.RepeatWrapping;
-    this.textures.push(win);
-
     this.def.bumpers.forEach((b, i) => {
       const group = new THREE.Group();
       group.position.set(b.x, 0, b.z);
-      const body = new THREE.MeshStandardMaterial({ color: new THREE.Color(b.neon).multiplyScalar(0.16), emissive: b.neon, emissiveMap: win, emissiveIntensity: 0.9, roughness: 0.3, metalness: 0.4 });
-      const cm = new THREE.Mesh(new THREE.CylinderGeometry(b.r * 0.86, b.r * 0.92, 0.78, 36, 1, true), body);
-      cm.position.y = 0.4;
-      cm.castShadow = true;
-      group.add(cm);
-      const skirt = new THREE.Mesh(new THREE.TorusGeometry(b.r * 1.0, 0.075, 10, 40), this.chrome);
+      const rims = new THREE.MeshBasicMaterial({ color: hdr(b.neon, 1.3) });
+      const look = this.skin.bumper(this.kit, b, i, group, rims);
+      const skirt = new THREE.Mesh(new THREE.TorusGeometry(b.r, 0.075, 10, 40), this.chrome);
       skirt.rotation.x = Math.PI / 2;
-      skirt.position.y = 0.7;
+      skirt.position.y = look.skirtY ?? 0.7;
       skirt.castShadow = true;
       group.add(skirt);
-      const top = new THREE.Mesh(new THREE.CylinderGeometry(b.r * 0.9, b.r * 1.0, 0.16, 40), this.blackMetal);
-      top.position.y = 0.9;
-      top.castShadow = true;
-      group.add(top);
-      const rims = new THREE.MeshBasicMaterial({ color: hdr(b.neon, 1.3) });
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(b.r * 0.9, 0.05, 8, 44), rims);
-      rim.rotation.x = Math.PI / 2;
-      rim.position.y = 1.0;
-      group.add(rim);
       const foot = new THREE.Mesh(new THREE.TorusGeometry(b.r * 1.05, 0.035, 6, 44), rims);
       foot.rotation.x = Math.PI / 2;
       foot.position.y = 0.04;
       group.add(foot);
-      const cap = new THREE.MeshBasicMaterial({ map: this.capIcon(i), color: hdr(b.neon, 1.0) });
-      const cp = new THREE.Mesh(new THREE.CircleGeometry(b.r * 0.86, 40), cap);
-      cp.rotation.x = -Math.PI / 2;
-      cp.position.y = 0.99;
-      group.add(cp);
       this.scene.add(group);
       const halo = this.glowPlane(b.x, b.z, b.r * 5, b.neon, 1, 0.025).material as THREE.MeshBasicMaterial;
-      this.bumperFx.push({ group, body, cap, rims, skirt, neon: new THREE.Color(b.neon), halo });
+      this.bumperFx.push({ group, look, rims, skirt, neon: new THREE.Color(b.neon), halo });
     });
-  }
-
-  /** 凸塊頂蓋圖案：閃電、星星、月亮 */
-  private capIcon(i: number): THREE.Texture {
-    const c = document.createElement('canvas');
-    c.width = c.height = 256;
-    const x = c.getContext('2d')!;
-    x.fillStyle = '#0c0c14';
-    x.fillRect(0, 0, 256, 256);
-    x.translate(128, 128);
-    for (let k = 0; k < 24; k++) {
-      x.rotate((Math.PI * 2) / 24);
-      x.fillStyle = k % 2 ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.3)';
-      x.beginPath();
-      x.moveTo(0, 0);
-      x.arc(0, 0, 128, -Math.PI / 24, Math.PI / 24);
-      x.fill();
-    }
-    x.fillStyle = '#0c0c14';
-    x.beginPath();
-    x.arc(0, 0, 84, 0, Math.PI * 2);
-    x.fill();
-    x.fillStyle = '#fff';
-    x.beginPath();
-    if (i % 3 === 0) [[14, -70], [-40, 12], [-6, 12], [-16, 70], [42, -16], [6, -16]].forEach(([a, b]) => x.lineTo(a, b));
-    else if (i % 3 === 1) for (let k = 0; k < 10; k++) x.lineTo(Math.sin((k * Math.PI) / 5) * (k % 2 ? 29 : 70), -Math.cos((k * Math.PI) / 5) * (k % 2 ? 29 : 70));
-    else {
-      x.arc(-4, 0, 62, -Math.PI * 0.32, Math.PI * 0.32, true);
-      x.arc(20, 0, 50, Math.PI * 0.36, -Math.PI * 0.36, false);
-    }
-    x.closePath();
-    x.fill();
-    const t = new THREE.CanvasTexture(c);
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.anisotropy = 4;
-    this.textures.push(t);
-    return t;
   }
 
   protected buildSlings() {
     for (const s of this.def.slings) {
       const left = s.n[0] > 0;
-      const c = left ? CYAN : PINK;
+      const c = left ? this.skin.left : this.skin.right;
       const mx = (s.a[0] + s.b[0]) / 2;
       const mz = (s.a[1] + s.b[1]) / 2;
       const back: [number, number] = left ? [s.a[0], 6.25] : [s.a[0], 6.25];
@@ -602,15 +505,15 @@ export class NeonCityRenderer extends TableRenderer {
         sh.closePath();
         return sh;
       };
-      const rubber = new THREE.MeshStandardMaterial({ color: 0xff7a14, emissive: 0xff6a00, emissiveIntensity: 0.7, roughness: 0.55, metalness: 0 });
+      const rubber = new THREE.MeshStandardMaterial({ color: this.skin.flipper.rubber, emissive: this.skin.flipper.glow, emissiveIntensity: 0.7, roughness: 0.55, metalness: 0 });
       const body = new THREE.Mesh(new THREE.ExtrudeGeometry(outline(0), { depth: 0.6, bevelEnabled: true, bevelSize: 0.02, bevelThickness: 0.03, bevelSegments: 2, curveSegments: 14 }), rubber);
       body.rotation.x = -Math.PI / 2;
       body.position.y = -0.36;
       body.castShadow = true;
-      const top = new THREE.Mesh(new THREE.ExtrudeGeometry(outline(-0.08), { depth: 0.07, bevelEnabled: false, curveSegments: 14 }), new THREE.MeshStandardMaterial({ color: 0xffe2b8, emissive: 0xffc070, emissiveIntensity: 0.2, roughness: 0.62, metalness: 0, envMapIntensity: 0.35 }));
+      const top = new THREE.Mesh(new THREE.ExtrudeGeometry(outline(-0.08), { depth: 0.07, bevelEnabled: false, curveSegments: 14 }), new THREE.MeshStandardMaterial({ color: this.skin.flipper.top, emissive: this.skin.flipper.topGlow, emissiveIntensity: 0.2, roughness: 0.62, metalness: 0, envMapIntensity: 0.35 }));
       top.rotation.x = -Math.PI / 2;
       top.position.y = 0.26;
-      const stripe = new THREE.MeshBasicMaterial({ color: hdr(AMBER, 1) });
+      const stripe = new THREE.MeshBasicMaterial({ color: hdr(this.skin.accent, 1) });
       const st = new THREE.Mesh(new THREE.BoxGeometry(tipX * 0.62, 0.03, 0.07), stripe);
       st.position.set(tipX * 0.52, 0.34, 0);
       const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.14, 20), this.chrome);
@@ -631,7 +534,7 @@ export class NeonCityRenderer extends TableRenderer {
     for (const bank of this.def.dropBanks) {
       const list: THREE.Mesh[] = [];
       for (const t of bank.targets) {
-        const mat = new THREE.MeshStandardMaterial({ color: 0xffa04a, emissive: 0xff6a00, emissiveIntensity: 1, roughness: 0.35, metalness: 0.1 });
+        const mat = new THREE.MeshStandardMaterial({ color: this.skin.drop.color, emissive: this.skin.drop.glow, emissiveIntensity: 1, roughness: 0.35, metalness: 0.1 });
         const m = new THREE.Mesh(face, mat);
         m.scale.x = bank.width;
         m.position.set(t[0], 0.45, t[1]);
@@ -655,7 +558,7 @@ export class NeonCityRenderer extends TableRenderer {
       plate.position.y = -0.32;
       plate.castShadow = true;
       g.add(plate);
-      const glow = new THREE.MeshBasicMaterial({ map: this.label('SPIN'), color: hdr(AMBER, 1.2), transparent: true });
+      const glow = new THREE.MeshBasicMaterial({ map: this.label('SPIN'), color: hdr(this.skin.accent, 1.2), transparent: true });
       for (const side of [0, Math.PI]) {
         const face = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.92, 0.58), glow);
         face.rotation.y = side;
@@ -742,7 +645,7 @@ export class NeonCityRenderer extends TableRenderer {
       geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
       geo.setIndex(idx);
-      const c = ri === 0 ? CYAN : PINK;
+      const c = ri === 0 ? this.skin.left : this.skin.right;
       const mat = new THREE.ShaderMaterial({
         vertexShader: RAMP_VERT,
         fragmentShader: RAMP_FRAG,
@@ -827,17 +730,21 @@ export class NeonCityRenderer extends TableRenderer {
 
   protected buildInserts() {
     for (const d of this.def.inserts) this.inserts.set(d.id, this.makeInsert(d));
-    for (const r of this.def.rollovers) this.lanes.push(this.makeInsert({ id: r.id, x: r.x, z: r.z, size: 0.4, shape: 'circle', color: 0xff5ad0, text: r.label }));
+    for (const r of this.def.rollovers) this.lanes.push(this.makeInsert({ id: r.id, x: r.x, z: r.z, size: 0.4, shape: 'circle', color: this.skin.lane, text: r.label }));
   }
 
   protected buildBackSign() {
     const cz = -13.0;
     const y0 = 1.55;
-    const H = 1.25;
-    const words: Array<[string, number]> = [['NEON', PINK], ['CITY', CYAN]];
-    const gap = 0.36;
+    const words = this.skin.sign;
+    // 字多就縮小，整排不超過機台寬
+    const units = words.reduce((n, [w]) => n + [...w].reduce((m, ch) => m + (ch === 'I' ? 0.1 : 0.66) + 0.288, 0), 0) + (words.length - 1) * 0.56;
+    const H = Math.min(1.25, 9.7 / units);
+    const gap = 0.288 * H;
+    const space = 0.56 * H;
+    const tube = 0.075 * Math.max(0.7, H / 1.25);
     const widthOf = (ch: string) => (ch === 'I' ? 0.1 : 0.66);
-    const total = words.reduce((n, [w]) => n + [...w].reduce((m, ch) => m + widthOf(ch) * H + gap, 0), 0) - gap + 0.7;
+    const total = words.reduce((n, [w]) => n + [...w].reduce((m, ch) => m + widthOf(ch) * H + gap, 0), 0) - gap + space * (words.length - 1);
     let x = -total / 2;
     for (const [word, color] of words) {
       for (const ch of word) {
@@ -846,12 +753,12 @@ export class NeonCityRenderer extends TableRenderer {
         for (const line of STROKES[ch]) {
           for (let i = 0; i < line.length; i++) {
             const p = new THREE.Vector3(x + line[i][0] * H, y0 + line[i][1] * H, 0);
-            b.add(mat, new THREE.SphereGeometry(0.075, 8, 6), new THREE.Matrix4().setPosition(p.x, p.y, 0));
+            b.add(mat, new THREE.SphereGeometry(tube, 8, 6), new THREE.Matrix4().setPosition(p.x, p.y, 0));
             if (!i) continue;
             const q = new THREE.Vector3(x + line[i - 1][0] * H, y0 + line[i - 1][1] * H, 0);
             const d = p.clone().sub(q);
             const m = new THREE.Matrix4().compose(p.clone().add(q).multiplyScalar(0.5), new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize()), new THREE.Vector3(1, 1, 1));
-            b.add(mat, new THREE.CylinderGeometry(0.075, 0.075, d.length(), 8), m);
+            b.add(mat, new THREE.CylinderGeometry(tube, tube, d.length(), 8), m);
           }
         }
         const g = new THREE.Group();
@@ -862,7 +769,7 @@ export class NeonCityRenderer extends TableRenderer {
         this.sign.push({ mat, base: hdr(color, 1.8) });
         x += widthOf(ch) * H + gap;
       }
-      x += 0.7;
+      x += space;
     }
     // 招牌架
     const tilt = new THREE.Matrix4().makeRotationX(-0.35);
@@ -944,7 +851,7 @@ export class NeonCityRenderer extends TableRenderer {
   private buildSpots() {
     // 多球、終極任務時掃過檯面的探照燈光圈
     for (let i = 0; i < 4; i++) {
-      const mesh = this.glowPlane(0, 0, 6.5, i % 2 ? PINK : CYAN, 1, 0.055);
+      const mesh = this.glowPlane(0, 0, 6.5, i % 2 ? this.skin.right : this.skin.left, 1, 0.055);
       mesh.visible = false;
       this.spots.push({ mesh, mat: mesh.material as THREE.MeshBasicMaterial });
     }
@@ -956,7 +863,7 @@ export class NeonCityRenderer extends TableRenderer {
       const x = fx.x ?? 0;
       const z = fx.z ?? 0;
       let c = fx.color ?? 0xffffff;
-      if (c === 0xffffff) c = x < -0.6 ? CYAN : PINK;
+      if (c === 0xffffff) c = x < -0.6 ? this.skin.left : this.skin.right;
       this.burst(x, 0.5, z, fx.nx ?? 0, fx.nz ?? -1, c, 26, 1);
       this.shock(x, z, c, 1.5);
       this.flash(x, z, c);
@@ -974,13 +881,13 @@ export class NeonCityRenderer extends TableRenderer {
     else if (name === 'drain') this.dim = 1;
     else if (name === 'jackpot' || name === 'multiball') {
       this.boost = 1;
-      for (const [x, z] of [[-4.6, -9], [4.2, -9], [-0.4, -2]] as const) this.burst(x, 1.2, z, 0, 1, name === 'jackpot' ? AMBER : PINK, 40, 1.25, Math.PI * 2);
+      for (const [x, z] of [[-4.6, -9], [4.2, -9], [-0.4, -2]] as const) this.burst(x, 1.2, z, 0, 1, name === 'jackpot' ? this.skin.accent : this.skin.right, 40, 1.25, Math.PI * 2);
     } else if (name === 'award' || name === 'bank' || name === 'lock') this.boost = Math.max(this.boost, 0.6);
     else if (name === 'rampOut') this.boost = Math.max(this.boost, 0.3);
     else if (name === 'saucer' || name === 'magnet') {
-      this.shock(this.sim.hx, this.sim.hz, name === 'magnet' ? PINK : AMBER, 2.2);
-      this.flash(this.sim.hx, this.sim.hz, name === 'magnet' ? PINK : AMBER);
-    } else if (name === 'rollover') this.shock(this.sim.hx, this.sim.hz, PINK, 0.9);
+      this.shock(this.sim.hx, this.sim.hz, name === 'magnet' ? this.skin.right : this.skin.accent, 2.2);
+      this.flash(this.sim.hx, this.sim.hz, name === 'magnet' ? this.skin.right : this.skin.accent);
+    } else if (name === 'rollover') this.shock(this.sim.hx, this.sim.hz, this.skin.right, 0.9);
   }
 
   private burst(x: number, y: number, z: number, nx: number, nz: number, color: number, count: number, power: number, spread = 2.0) {
@@ -1076,8 +983,9 @@ export class NeonCityRenderer extends TableRenderer {
         pa.setXYZ(o + 1, h.x + dz * w, h.y, h.z - dx * w);
         const sp = q !== n ? l / Math.max(0.004, q.t - n.t) : 0;
         const a = Math.min(1, Math.max(0, (sp - 5) / 26)) * (1 - age) * 0.4;
-        ca.setXYZ(o, a * 0.35, a * 0.75, a * 1.25);
-        ca.setXYZ(o + 1, a * 0.35, a * 0.75, a * 1.25);
+        const [tr, tg, tb] = this.skin.trail;
+        ca.setXYZ(o, a * tr, a * tg, a * tb);
+        ca.setXYZ(o + 1, a * tr, a * tg, a * tb);
       }
     });
     pa.needsUpdate = true;
@@ -1088,18 +996,21 @@ export class NeonCityRenderer extends TableRenderer {
       this.flippers[i].rotation.y = f.prevAngle + (f.angle - f.prevAngle) * al;
       const k = Math.min(1, Math.abs((f.angle - f.def.rest) / (f.def.active - f.def.rest)));
       this.flipperGlow[i].rubber.emissiveIntensity = 0.6 + k * 0.75;
-      this.flipperGlow[i].stripe.color.setHex(AMBER).multiplyScalar(0.9 + k * 1.2);
+      this.flipperGlow[i].stripe.color.setHex(this.skin.accent).multiplyScalar(0.9 + k * 1.2);
     });
 
     this.bumperFx.forEach((b, i) => {
       const f = sim.bumperFlash[i];
-      const idle = 0.75 + 0.18 * Math.sin(t * 2.2 + i * 2.1) + this.boost * 0.8 + (hot ? 0.5 * this.blink(4) : 0);
-      b.body.emissiveIntensity = idle + f * 2.2;
-      b.cap.color.copy(b.neon).multiplyScalar(0.7 + f * 1.1 + this.boost * 0.5);
+      const look = b.look;
+      const idle = (look.idle ?? 0.75) + 0.18 * Math.sin(t * 2.2 + i * 2.1) + this.boost * 0.8 + (hot ? 0.5 * this.blink(4) : 0);
+      look.body.emissiveIntensity = idle + f * 2.2;
+      look.cap?.color.copy(look.capColor ?? b.neon).multiplyScalar(0.7 + f * 1.1 + this.boost * 0.5);
       b.rims.color.copy(b.neon).multiplyScalar(1.0 + f * 1.6);
       b.halo.color.copy(b.neon).multiplyScalar(0.04 + f * 0.4);
       // 壓環打下來再彈回去
-      b.skirt.position.y = 0.7 - Math.sin(Math.min(1, f) * Math.PI) * 0.34 - (f > 0.5 ? (f - 0.5) * 0.3 : 0);
+      const sy = look.skirtY ?? 0.7;
+      b.skirt.position.y = sy - (Math.sin(Math.min(1, f) * Math.PI) * 0.34 + (f > 0.5 ? (f - 0.5) * 0.3 : 0)) * (sy / 0.7);
+      if (look.spin) look.spin.rotation.y += dt * (0.5 + f * 9 + (hot ? 2 : 0)) * (i % 2 ? -1 : 1);
       const s = 1 + f * 0.09;
       b.group.scale.set(s, 1 - f * 0.05, s);
     });
@@ -1121,12 +1032,12 @@ export class NeonCityRenderer extends TableRenderer {
     });
     this.spinners.forEach((g, i) => {
       g.rotation.x = sim.spinnerAngle[i];
-      this.spinGlow[i].color.setHex(AMBER).multiplyScalar(0.8 + Math.min(1, sim.spinnerOmega[i] / 25) * 2);
+      this.spinGlow[i].color.setHex(this.skin.accent).multiplyScalar(0.8 + Math.min(1, sim.spinnerOmega[i] / 25) * 2);
     });
 
     // 鎖球洞：可以進洞時有光柱
     const lit = st.superLit ? 2 : st.lockLit ? 1 : 0;
-    const sc = lit === 2 ? PINK : lit === 1 ? 0x5cff7a : AMBER;
+    const sc = lit === 2 ? this.skin.right : lit === 1 ? 0x5cff7a : this.skin.accent;
     const pulse = lit ? 0.6 + 0.4 * Math.sin(t * (lit === 2 ? 14 : 8)) : 0;
     this.saucerRims.forEach((m) => m.color.setHex(sc).multiplyScalar(lit ? 0.6 + pulse * 1.7 : 0.45));
     this.holeGlow.forEach((m) => m.color.setHex(sc).multiplyScalar(lit ? 0.7 + pulse : 0.3));
@@ -1135,7 +1046,7 @@ export class NeonCityRenderer extends TableRenderer {
     this.magnets.forEach((m, i) => {
       const active = sim.magnetActive[i] > 0;
       m.glow.opacity = active ? 0.7 + 0.3 * Math.sin(t * 40) : st.magnetArmed ? 0.4 + 0.3 * Math.sin(t * 6) : 0.1;
-      m.glow.color.setHex(0xff4dff).multiplyScalar(active ? 2.4 : 1.3);
+      m.glow.color.setHex(this.skin.magnet).multiplyScalar(active ? 2.4 : 1.3);
       m.ring.rotation.z = t * (active ? 12 : 1);
     });
 
@@ -1145,7 +1056,7 @@ export class NeonCityRenderer extends TableRenderer {
       m.uniforms.uTime.value = t * (hot || st.combo > 0 ? 2.2 : 1);
       m.uniforms.uLevel.value += (lv - m.uniforms.uLevel.value) * Math.min(1, dt * 14);
       m.uniforms.uBall.value = onRamp[i];
-      const c = i ? PINK : CYAN;
+      const c = i ? this.skin.right : this.skin.left;
       const on = onRamp[i] > -1 ? 1 : 0;
       this.railMats[i].color.setHex(c).multiplyScalar(0.75 + m.uniforms.uLevel.value * 0.9 + on * 0.9);
       this.portals[i].color.setHex(c).multiplyScalar(0.9 + m.uniforms.uLevel.value * 1.6 + on * 1.4);
@@ -1163,13 +1074,12 @@ export class NeonCityRenderer extends TableRenderer {
     this.party += ((hot ? 1 : this.boost > 0.7 ? 0.7 : 0) - this.party) * Math.min(1, dt * 4);
     const power = 1 - this.dim * 0.75;
 
-    for (const m of this.towers) m.uniforms.uTime.value = t;
-    this.streetTime.value = t;
+    this.backdrop({ t, dt, hot, boost: this.boost, power });
 
     // 燈管：平常左青右桃，多球時兩邊輪流換色
     this.tubes.forEach((m, i) => {
       if (hot) m.color.setHSL((t * 0.35 + i * 0.5) % 1, 1, 0.5).multiplyScalar(1.15);
-      else m.color.setHex(i ? PINK : CYAN).multiplyScalar((1.05 + this.boost * 1.2) * power);
+      else m.color.setHex(i ? this.skin.right : this.skin.left).multiplyScalar((1.05 + this.boost * 1.2) * power);
     });
     this.sign.forEach((s, i) => {
       let k = power * (1 + this.boost * 0.6);
@@ -1194,7 +1104,7 @@ export class NeonCityRenderer extends TableRenderer {
         const d = Math.abs(1 - i / n - this.launchT / 0.7);
         v += Math.max(0, 1 - d * 9) * 2.6;
       }
-      this.bulbs.setColorAt(i, this.col.setHex(0xffb347).multiplyScalar(v * power));
+      this.bulbs.setColorAt(i, this.col.setHex(this.skin.bulb).multiplyScalar(v * power));
     }
     if (this.bulbs.instanceColor) this.bulbs.instanceColor.needsUpdate = true;
 
@@ -1215,7 +1125,7 @@ export class NeonCityRenderer extends TableRenderer {
       if (!s.mesh.visible) return;
       s.mesh.position.x = -0.6 + Math.sin(t * (0.9 + i * 0.17) + i * 1.7) * 4.2;
       s.mesh.position.z = -0.5 + Math.cos(t * (0.7 + i * 0.13) + i * 2.3) * 8;
-      s.mat.color.setHex(i % 2 ? PINK : CYAN).multiplyScalar(this.party * 0.24);
+      s.mat.color.setHex(i % 2 ? this.skin.right : this.skin.left).multiplyScalar(this.party * 0.24);
     });
   }
 
@@ -1255,14 +1165,14 @@ export class NeonCityRenderer extends TableRenderer {
   // ================================================================ 引擎掛勾
   /** 夜城的反射環境：黑底加幾條霓虹燈管，球和鍍鉻才會有漂亮的亮線 */
   createEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture {
-    return this.makeEnv(renderer, 0x05040f, 0x1a1338, 1);
+    return this.makeEnv(renderer, this.skin.env ?? 0x05040f, 0x1a1338, 1);
   }
 
   private makeBallEnv(): THREE.Texture {
     return this.makeEnv(this.renderer, 0x8d9cc8, 0x2a2350, 0.75);
   }
 
-  private makeEnv(renderer: THREE.WebGLRenderer, back: number, ground: number, gain: number): THREE.Texture {
+  private makeEnv(renderer: THREE.WebGLRenderer, back: number, floor: number, gain: number): THREE.Texture {
     const s = new THREE.Scene();
     s.background = new THREE.Color(back);
     const geo = new THREE.BoxGeometry(1, 1, 1);
@@ -1274,12 +1184,12 @@ export class NeonCityRenderer extends TableRenderer {
     };
     put(0xe8efff, 7, 0, 9, -1, 7, 0.2, 2.4);
     put(0xbcd0ff, 2.2, 0, 9, 5, 9, 0.2, 1.2);
-    put(CYAN, 7, -9, 3, 0, 0.3, 1.4, 14);
-    put(PINK, 7, 9, 3, 0, 0.3, 1.4, 14);
-    put(AMBER, 3.5, 0, 2, 10, 9, 0.8, 0.3);
-    put(PINK, 4, -2.5, 3.5, -10, 4, 1.2, 0.3);
-    put(CYAN, 4, 3, 3.5, -10, 4, 1.2, 0.3);
-    put(ground, 1, 0, -6, 0, 40, 0.2, 40);
+    put(this.skin.left, 7, -9, 3, 0, 0.3, 1.4, 14);
+    put(this.skin.right, 7, 9, 3, 0, 0.3, 1.4, 14);
+    put(this.skin.accent, 3.5, 0, 2, 10, 9, 0.8, 0.3);
+    put(this.skin.right, 4, -2.5, 3.5, -10, 4, 1.2, 0.3);
+    put(this.skin.left, 4, 3, 3.5, -10, 4, 1.2, 0.3);
+    put(floor, 1, 0, -6, 0, 40, 0.2, 40);
     const pmrem = new THREE.PMREMGenerator(renderer);
     const rt = pmrem.fromScene(s, 0.012);
     const env = rt.texture;
@@ -1346,6 +1256,12 @@ export class NeonCityRenderer extends TableRenderer {
     this.dropComposer();
     this.wet?.dispose();
     this.scene.traverse((o) => (o as THREE.InstancedMesh).isInstancedMesh && (o as THREE.InstancedMesh).dispose());
+    this.scene.traverse((o) => {
+      const p = o as THREE.Points;
+      if (!p.isPoints) return;
+      p.geometry.dispose();
+      (p.material as THREE.Material).dispose();
+    });
     super.dispose();
     this.ballEnv?.dispose();
   }

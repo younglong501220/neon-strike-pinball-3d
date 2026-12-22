@@ -37,7 +37,7 @@ export interface EngineController {
   setMuted(muted: boolean): void;
   setInsets(insets: ViewInsets): void;
   setQuality(pref: QualityPref): void;
-  /** 霓虹都市的新版／原版外觀，遊戲進行中也能切換 */
+  /** 新版／原版外觀，遊戲進行中也能切換 */
   setLook(look: Look): void;
   /** 開始一局（選好模式後） */
   start(mode: GameMode): void;
@@ -65,8 +65,8 @@ export function createEngine(mountEl: HTMLElement, tableId: string, cb: EngineCa
   const def = TABLES.find((t) => t.id === tableId) ?? TABLES[0];
   const lowQ = detectSoftwareWebGL();
   let qualityPref: QualityPref = loadQualityPref();
-  let look: Look = loadLook();
-  const autoScope = () => (look === 'new' && hasNewLook(def.id) ? ':neon-city-new' : '');
+  let look: Look = loadLook(def.id);
+  const autoScope = () => (look === 'new' && hasNewLook(def.id) ? `:${def.id}-new` : '');
   let level: QualityLevel = lowQ ? 'low' : qualityPref === 'auto' ? autoStartLevel(autoScope()) : qualityPref;
   let insets: ViewInsets = { top: 0, bottom: 0, left: 0, right: 0 };
   const audio = new ArcadeAudio();
@@ -146,7 +146,7 @@ export function createEngine(mountEl: HTMLElement, tableId: string, cb: EngineCa
     view.setLevel(level);
     env = view.createEnvironment(renderer);
     view.scene.environment = env;
-    audio.setKit(look === 'new' && hasNewLook(def.id) ? 'city' : 'classic');
+    audio.setKit(look === 'new' && hasNewLook(def.id) ? def.id : null);
   };
   mountView();
 
@@ -416,7 +416,7 @@ export function createEngine(mountEl: HTMLElement, tableId: string, cb: EngineCa
       applyQuality(false);
     },
     setLook(next) {
-      saveLook(next);
+      saveLook(def.id, next);
       if (!hasNewLook(def.id)) return;
       look = next;
       if (qualityPref === 'auto' && !lowQ) level = autoStartLevel(autoScope());
