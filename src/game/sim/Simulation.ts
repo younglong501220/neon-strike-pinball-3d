@@ -36,6 +36,10 @@ export interface Ball {
   stuck: number;
   prevX: number;
   prevZ: number;
+  /** 上一小步的畫面位置（畫面在兩小步之間補位置用，不影響物理） */
+  lx: number;
+  ly: number;
+  lz: number;
   cooldown: Map<string, number>;
 }
 
@@ -43,6 +47,8 @@ export interface FlipperState {
   def: FlipperDef;
   body: CANNON.Body;
   angle: number;
+  /** 上一小步的角度（畫面補間用） */
+  prevAngle: number;
 }
 
 export interface DropTargetState {
@@ -187,7 +193,7 @@ export class Simulation {
       body.position.set(f.pivot[0], 0.5, f.pivot[1]);
       body.quaternion.setFromAxisAngle(Y_AXIS, f.rest);
       world.addBody(body);
-      this.flippers.push({ def: f, body, angle: f.rest });
+      this.flippers.push({ def: f, body, angle: f.rest, prevAngle: f.rest });
     }
 
     // 凸塊
@@ -258,7 +264,7 @@ export class Simulation {
       const ball: Ball = {
         id: i, body, state: 'idle', inWorld: false, inShooter: false, mechIdx: -1,
         rampS: 0, rampSpeed: 0, holdT: 0, holdStart: [0, 0],
-        x: 0, y: -10, z: 0, spin: 0, age: 0, stuck: 0, prevX: 0, prevZ: 0, cooldown: new Map()
+        x: 0, y: -10, z: 0, spin: 0, age: 0, stuck: 0, prevX: 0, prevZ: 0, lx: 0, ly: -10, lz: 0, cooldown: new Map()
       };
       this.ballByBody.set(body.id, ball);
       this.balls.push(ball);
@@ -389,6 +395,11 @@ export class Simulation {
     }
   }
 
+  /** 這一幀落在兩個物理小步之間的哪裡（0～1），畫面補間用 */
+  get alpha(): number {
+    return Math.min(1, this.acc / FIXED_DT);
+  }
+
   // ---------------------------------------------------------------- 主迴圈
   step(dt: number) {
     this.time += dt;
@@ -450,8 +461,14 @@ export class Simulation {
   }
 
   private substep(dt: number) {
-    for (const f of this.flippers) this.updateFlipper(f, dt);
+    for (const f of this.flippers) {
+      f.prevAngle = f.angle;
+      this.updateFlipper(f, dt);
+    }
     for (const b of this.balls) {
+      b.lx = b.x;
+      b.ly = b.y;
+      b.lz = b.z;
       if (b.inWorld) {
         b.prevX = b.body.position.x;
         b.prevZ = b.body.position.z;

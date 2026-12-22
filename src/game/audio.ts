@@ -1,6 +1,88 @@
 export class ArcadeAudio {
   private ctx: AudioContext | null = null;
   private muted = false;
+  private kit: 'classic' | 'city' = 'classic';
+  private noiseBuf: AudioBuffer | null = null;
+
+  /** 霓虹都市新版用比較像真實機台的撞擊聲 */
+  public setKit(kit: 'classic' | 'city'): void {
+    this.kit = kit;
+  }
+
+  /** 撞擊聲：短噪音（喀）加低頻衰減（咚），依位置分左右聲道 */
+  private playHit(o: { click?: [number, number, number]; thump?: [number, number, number, number]; ring?: [number, number, number]; pan?: number }): void {
+    if (this.muted || !this.ctx) return;
+    try {
+      const ctx = this.ctx;
+      const now = ctx.currentTime;
+      let out: AudioNode = ctx.destination;
+      if (o.pan && typeof ctx.createStereoPanner === 'function') {
+        const p = ctx.createStereoPanner();
+        p.pan.value = o.pan;
+        p.connect(ctx.destination);
+        out = p;
+      }
+      const env = (vol: number, dur: number) => {
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(vol, now);
+        g.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+        g.connect(out);
+        return g;
+      };
+      if (o.click) {
+        const [freq, dur, vol] = o.click;
+        if (!this.noiseBuf) {
+          this.noiseBuf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.2), ctx.sampleRate);
+          const d = this.noiseBuf.getChannelData(0);
+          for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+        }
+        const src = ctx.createBufferSource();
+        src.buffer = this.noiseBuf;
+        const f = ctx.createBiquadFilter();
+        f.type = 'bandpass';
+        f.frequency.value = freq;
+        f.Q.value = 0.9;
+        src.connect(f);
+        f.connect(env(vol, dur));
+        src.start(now);
+        src.stop(now + dur);
+      }
+      if (o.thump) {
+        const [f0, f1, dur, vol] = o.thump;
+        const osc = ctx.createOscillator();
+        osc.frequency.setValueAtTime(f0, now);
+        osc.frequency.exponentialRampToValueAtTime(f1, now + dur * 0.7);
+        osc.connect(env(vol, dur));
+        osc.start(now);
+        osc.stop(now + dur);
+      }
+      if (o.ring) {
+        const [freq, dur, vol] = o.ring;
+        for (const k of [1, 2.76]) {
+          const osc = ctx.createOscillator();
+          osc.type = 'sine';
+          osc.frequency.value = freq * k;
+          osc.connect(env(vol / k, dur / k));
+          osc.start(now);
+          osc.stop(now + dur);
+        }
+      }
+    } catch {
+      // Ignore transient Web Audio scheduling errors
+    }
+  }
+
+  private playCity(name: string, pan: number): boolean {
+    const v = 0.94 + Math.random() * 0.12;
+    switch (name) {
+      case 'bumper': this.playHit({ click: [2600, 0.04, 0.3], thump: [190 * v, 62, 0.16, 0.34], ring: [1040 * v, 0.2, 0.07], pan }); return true;
+      case 'sling': this.playHit({ click: [3400, 0.03, 0.26], thump: [260 * v, 95, 0.09, 0.22], pan }); return true;
+      case 'drop': this.playHit({ click: [1500, 0.05, 0.3], thump: [150, 70, 0.12, 0.26], ring: [620, 0.12, 0.05], pan }); return true;
+      case 'kickback': this.playHit({ click: [1800, 0.05, 0.28], thump: [130, 55, 0.2, 0.34], pan }); return true;
+      case 'saucer': this.playHit({ click: [900, 0.06, 0.22], thump: [120, 48, 0.26, 0.32], pan }); return true;
+      default: return false;
+    }
+  }
 
   public setMuted(muted: boolean): void {
     this.muted = muted;
@@ -57,7 +139,11 @@ export class ArcadeAudio {
     }
   }
 
-  public playFlipper(): void {
+  public playFlipper(pan = 0): void {
+    if (this.kit === 'city') {
+      this.playHit({ click: [2100, 0.028, 0.26], thump: [150, 58, 0.075, 0.26], pan });
+      return;
+    }
     this.playTone(210, 95, 0.065, 'triangle', 0.12);
   }
 
@@ -135,7 +221,8 @@ export class ArcadeAudio {
     this.arpeggio([262, 330, 392, 523, 392, 523, 659, 784, 1047], 0.08, 'sawtooth', 0.07);
   }
 
-  public play(name: string): void {
+  public play(name: string, pan = 0): void {
+    if (this.kit === 'city' && this.playCity(name, pan)) return;
     switch (name) {
       case 'bumper': return this.playBumper();
       case 'sling': return this.playSling();
@@ -161,6 +248,7 @@ export class ArcadeAudio {
     if (this.ctx) {
       void this.ctx.close().catch(() => {});
       this.ctx = null;
+      this.noiseBuf = null;
     }
   }
 }

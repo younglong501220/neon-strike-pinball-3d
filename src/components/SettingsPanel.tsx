@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import MusicPanel from './MusicPanel';
 import { QUALITY_NAME, QUALITY_OPTIONS, type QualityLevel, type QualityPref } from '../game/quality';
+import type { Look } from '../game/render/createView';
 import { canPromptInstall, isIOS, isStandalone, onInstallChange, promptInstall } from '../game/install';
 
 interface Props {
@@ -8,6 +9,9 @@ interface Props {
   level: QualityLevel | null;
   onQuality: (q: QualityPref) => void;
   compact?: boolean;
+  /** 只有霓虹都市有新版外觀；其他檯面不傳 */
+  look?: Look;
+  onLook?: (l: Look) => void;
 }
 
 function useFullscreen() {
@@ -57,7 +61,7 @@ export function InstallButton({ className = '' }: { className?: string }) {
   );
 }
 
-export default function SettingsPanel({ quality, level, onQuality, compact = false }: Props) {
+export default function SettingsPanel({ quality, level, onQuality, compact = false, look, onLook }: Props) {
   const fs = useFullscreen();
   return (
     <div className="text-left">
@@ -83,6 +87,27 @@ export default function SettingsPanel({ quality, level, onQuality, compact = fal
         ))}
       </div>
       <div className="mt-1 text-[11px] text-slate-400">{QUALITY_OPTIONS.find((q) => q.id === quality)?.desc}</div>
+      {look && onLook && (
+        <>
+          <div className="mt-3 mb-1 text-[12px] font-extrabold tracking-[1px] text-[#ffd166]">霓虹都市外觀</div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {([['new', '新版'], ['classic', '原版']] as const).map(([id, name]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => look !== id && onLook(id)}
+                aria-pressed={look === id}
+                className={`cursor-pointer rounded-md border px-1 py-1.5 text-[12px] font-bold transition-colors ${
+                  look === id ? 'border-[#ffbe0b] bg-[#ffbe0b]/20 text-white' : 'border-white/15 bg-white/5 text-slate-300 hover:border-white/40'
+                }`}
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+          <div className="mt-1 text-[11px] text-slate-400">隨時可以切換比較，玩法和計分都一樣。</div>
+        </>
+      )}
       <div className="mt-3 flex flex-wrap gap-1.5">
         {fs.supported && (
           <button type="button" onClick={fs.toggle} className="cursor-pointer rounded-md border border-white/20 bg-white/5 px-2.5 py-1.5 text-[12px] font-bold text-slate-200 hover:border-white/50">

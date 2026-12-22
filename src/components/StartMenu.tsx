@@ -7,6 +7,7 @@ import { readHighScore } from '../game/progress';
 import { SAVE_PREFIX } from '../game/engine';
 import { tableThumbnail } from '../game/render/thumbnail';
 import SettingsPanel, { InstallButton } from './SettingsPanel';
+import { hasNewLook, type Look } from '../game/render/createView';
 import type { QualityLevel, QualityPref } from '../game/quality';
 
 interface Props {
@@ -19,11 +20,13 @@ interface Props {
   quality: QualityPref;
   level: QualityLevel | null;
   onQuality: (q: QualityPref) => void;
+  look: Look;
+  onLook: (l: Look) => void;
 }
 
 const hex = (n: number) => '#' + n.toString(16).padStart(6, '0');
 
-export default function StartMenu({ tableId, lastMode, onPickTable, onStart, onGuide, onRecords, quality, level, onQuality }: Props) {
+export default function StartMenu({ tableId, lastMode, onPickTable, onStart, onGuide, onRecords, quality, level, onQuality, look, onLook }: Props) {
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [showMusic, setShowMusic] = useState(false);
 
@@ -43,7 +46,7 @@ export default function StartMenu({ tableId, lastMode, onPickTable, onStart, onG
       cancelled = true;
       window.clearTimeout(id);
     };
-  }, []);
+  }, [look]);
 
   const table = TABLES.find((t) => t.id === tableId) ?? TABLES[0];
   const missionSet = MISSIONS[table.id];
@@ -85,7 +88,7 @@ export default function StartMenu({ tableId, lastMode, onPickTable, onStart, onG
         </div>
         {showMusic && (
           <div className="mx-auto mb-3 max-w-[420px] rounded-lg border border-[#ff2ec4]/40 bg-black/40 p-2.5">
-            <SettingsPanel quality={quality} level={level} onQuality={onQuality} />
+            <SettingsPanel quality={quality} level={level} onQuality={onQuality} look={hasNewLook(tableId) ? look : undefined} onLook={onLook} />
           </div>
         )}
 

@@ -44,10 +44,11 @@ export function defaultAutoLevel(): QualityLevel {
   return isTouchDevice() ? 'medium' : 'high';
 }
 
-/** 自動模式的起點：記得上次自動降到哪；沒有紀錄時手機用中、電腦用高 */
-export function autoStartLevel(): QualityLevel {
+/** 自動模式的起點：記得上次自動降到哪；沒有紀錄時手機用中、電腦用高。
+ *  scope：比較吃效能的外觀自己記一份，不會連帶把其他檯面的畫質也降低 */
+export function autoStartLevel(scope = ''): QualityLevel {
   try {
-    const v = localStorage.getItem(AUTO_KEY);
+    const v = localStorage.getItem(AUTO_KEY + scope);
     if (v === 'high' || v === 'medium' || v === 'low') return v;
   } catch {
     // 沒有紀錄
@@ -55,9 +56,9 @@ export function autoStartLevel(): QualityLevel {
   return defaultAutoLevel();
 }
 
-export function saveAutoLevel(l: QualityLevel) {
+export function saveAutoLevel(l: QualityLevel, scope = '') {
   try {
-    localStorage.setItem(AUTO_KEY, l);
+    localStorage.setItem(AUTO_KEY + scope, l);
   } catch {
     // 無法存就算了
   }

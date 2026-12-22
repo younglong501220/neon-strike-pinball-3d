@@ -1,10 +1,9 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { gamePause } from '../pauseControl';
 import { ArcadeAudio } from './audio';
 import { Simulation } from './sim/Simulation';
 import { Rules, type RulesStatus, type GameMode, type GameStats } from './rules/Rules';
-import { TableRenderer } from './render/TableRenderer';
+import { createView, hasNewLook, loadLook, saveLook, type Look } from './render/createView';
 import { TABLES } from './tables';
 import { autoStartLevel, defaultAutoLevel, levelSettings, loadQualityPref, saveAutoLevel, saveQualityPref, type QualityLevel, type QualityPref } from './quality';
 
@@ -38,6 +37,8 @@ export interface EngineController {
   setMuted(muted: boolean): void;
   setInsets(insets: ViewInsets): void;
   setQuality(pref: QualityPref): void;
+  /** 霓虹都市的新版／原版外觀，遊戲進行中也能切換 */
+  setLook(look: Look): void;
   /** 開始一局（選好模式後） */
   start(mode: GameMode): void;
   restart(): void;
@@ -64,7 +65,9 @@ export function createEngine(mountEl: HTMLElement, tableId: string, cb: EngineCa
   const def = TABLES.find((t) => t.id === tableId) ?? TABLES[0];
   const lowQ = detectSoftwareWebGL();
   let qualityPref: QualityPref = loadQualityPref();
-  let level: QualityLevel = lowQ ? 'low' : qualityPref === 'auto' ? autoStartLevel() : qualityPref;
+  let look: Look = loadLook();
+  const autoScope = () => (look === 'new' && hasNewLook(def.id) ? ':neon-city-new' : '');
+  let level: QualityLevel = lowQ ? 'low' : qualityPref === 'auto' ? autoStartLevel(autoScope()) : qualityPref;
   let insets: ViewInsets = { top: 0, bottom: 0, left: 0, right: 0 };
   const audio = new ArcadeAudio();
   let mode: GameMode = 'mission';
@@ -81,6 +84,7 @@ export function createEngine(mountEl: HTMLElement, tableId: string, cb: EngineCa
 
   // 還沒選模式前不開始
   let gameOver = true;
+  let view!: ReturnType<typeof createView>;
   const rules = new Rules({
     onScore: (s, animate) => {
       cb.onScore(s, animate);
@@ -105,7 +109,10 @@ export function createEngine(mountEl: HTMLElement, tableId: string, cb: EngineCa
       }
       cb.onGameOver(true, score, rec, stats);
     },
-    onSound: (n) => audio.play(n)
+    onSound: (n) => {
+      audio.play(n);
+      view?.cue(n);
+    }
   }, def);
   const sim = new Simulation(def, rules);
   rules.attach(sim);
@@ -131,12 +138,17 @@ export function createEngine(mountEl: HTMLElement, tableId: string, cb: EngineCa
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   mountEl.appendChild(renderer.domElement);
 
-  const view = new TableRenderer(def, sim, renderer, lowQ);
-  view.setShadows(levelSettings(level).shadows, levelSettings(level).shadowMap);
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-  view.scene.environment = env;
-  pmrem.dispose();
+  let env: THREE.Texture;
+  const mountView = () => {
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.1;
+    view = createView(def, sim, renderer, lowQ, look);
+    view.setLevel(level);
+    env = view.createEnvironment(renderer);
+    view.scene.environment = env;
+    audio.setKit(look === 'new' && hasNewLook(def.id) ? 'city' : 'classic');
+  };
+  mountView();
 
   const startGame = (m: GameMode) => {
     audio.ensure();
@@ -154,10 +166,10 @@ export function createEngine(mountEl: HTMLElement, tableId: string, cb: EngineCa
     if (['ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp', 'Space'].includes(e.code)) e.preventDefault();
     if (gameOver || e.repeat) return;
     if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
-      if (!sim.keys.left) audio.playFlipper();
+      if (!sim.keys.left) audio.playFlipper(-0.45);
       sim.setFlipper('left', true);
     } else if (e.code === 'ArrowRight' || e.code === 'KeyD') {
-      if (!sim.keys.right) audio.playFlipper();
+      if (!sim.keys.right) audio.playFlipper(0.45);
       sim.setFlipper('right', true);
     } else if (e.code === 'ArrowDown' || e.code === 'KeyS' || e.code === 'Space') {
       sim.setPlunger(true);
@@ -222,6 +234,7 @@ export function createEngine(mountEl: HTMLElement, tableId: string, cb: EngineCa
     const w = mountEl.clientWidth || window.innerWidth;
     const h = mountEl.clientHeight || window.innerHeight;
     renderer.setSize(w, h);
+    view.setSize(w, h, renderer.getPixelRatio());
     const vw = Math.max(120, w - insets.left - insets.right);
     const vh = Math.max(120, h - insets.top - insets.bottom);
     lookAt.set(0, -0.4, 0.3);
@@ -237,7 +250,7 @@ export function createEngine(mountEl: HTMLElement, tableId: string, cb: EngineCa
     const st = levelSettings(level);
     renderer.setPixelRatio(st.pixelRatio);
     renderer.shadowMap.enabled = st.shadows;
-    view.setShadows(st.shadows, st.shadowMap);
+    view.setLevel(level);
     resize();
     cb.onQuality?.(level, autoDropped);
   };
@@ -271,8 +284,10 @@ export function createEngine(mountEl: HTMLElement, tableId: string, cb: EngineCa
     }
     while (sim.fx.length) {
       const fx = sim.fx.shift()!;
-      if (fx.kind === 'sound' && fx.name) audio.play(fx.name);
-      else view.handleFx(fx);
+      if (fx.kind === 'sound' && fx.name) {
+        audio.play(fx.name, Math.max(-0.6, Math.min(0.6, sim.hx / 9)));
+        view.cue(fx.name);
+      } else view.handleFx(fx);
     }
     const st = rules.status();
     view.update(dt, st);
@@ -339,7 +354,7 @@ export function createEngine(mountEl: HTMLElement, tableId: string, cb: EngineCa
       fpsFrames = 0;
       if (fps < 42) {
         level = level === 'high' ? 'medium' : 'low';
-        saveAutoLevel(level);
+        saveAutoLevel(level, autoScope());
         fpsWarm = 0;
         applyQuality(true);
       }
@@ -354,7 +369,7 @@ export function createEngine(mountEl: HTMLElement, tableId: string, cb: EngineCa
     last = now;
     watchFps(rawDt);
     if (!gamePause.isPaused()) update(dt);
-    renderer.render(view.scene, camera);
+    view.render(renderer, camera);
     if (lowQ) afterDraw(tick);
     else frameId = requestAnimationFrame(tick);
   };
@@ -362,20 +377,20 @@ export function createEngine(mountEl: HTMLElement, tableId: string, cb: EngineCa
   else frameId = requestAnimationFrame(tick);
 
   if (import.meta.env.VITE_TEST === '1') {
-    (window as unknown as Record<string, unknown>).__pin = { sim, rules };
+    (window as unknown as Record<string, unknown>).__pin = { sim, rules, renderer, get view() { return view; } };
   }
 
   return {
     setLeftFlipper(p) {
       audio.ensure();
       if (gameOver) return;
-      if (p && !sim.keys.left) audio.playFlipper();
+      if (p && !sim.keys.left) audio.playFlipper(-0.45);
       sim.setFlipper('left', p);
     },
     setRightFlipper(p) {
       audio.ensure();
       if (gameOver) return;
-      if (p && !sim.keys.right) audio.playFlipper();
+      if (p && !sim.keys.right) audio.playFlipper(0.45);
       sim.setFlipper('right', p);
     },
     setPlungerDown(d) {
@@ -396,7 +411,18 @@ export function createEngine(mountEl: HTMLElement, tableId: string, cb: EngineCa
       saveQualityPref(p);
       // 重新選自動時從預設畫質重新試
       level = lowQ ? 'low' : p === 'auto' ? defaultAutoLevel() : p;
-      if (p === 'auto') saveAutoLevel(level);
+      if (p === 'auto') saveAutoLevel(level, autoScope());
+      fpsWarm = 0;
+      applyQuality(false);
+    },
+    setLook(next) {
+      saveLook(next);
+      if (!hasNewLook(def.id)) return;
+      look = next;
+      if (qualityPref === 'auto' && !lowQ) level = autoStartLevel(autoScope());
+      view.dispose();
+      env.dispose();
+      mountView();
       fpsWarm = 0;
       applyQuality(false);
     },

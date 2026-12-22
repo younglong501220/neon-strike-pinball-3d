@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp, RotateCcw, Settings, Volume2, VolumeX } from 'l
 import { gamePause } from './pauseControl';
 import { createEngine, SAVE_PREFIX, type EngineController, type ViewInsets } from './game/engine';
 import { isTouchDevice, loadQualityPref, QUALITY_NAME, type QualityLevel, type QualityPref } from './game/quality';
+import { hasNewLook, loadLook, type Look } from './game/render/createView';
 import type { RulesStatus, GameMode, GameStats } from './game/rules/Rules';
 import { TABLES } from './game/tables';
 import { music } from './game/music';
@@ -86,6 +87,7 @@ export default function App() {
   const [touch] = useState(() => isTouchDevice());
   const [layout, setLayout] = useState<Layout>(() => computeLayout(isTouchDevice()));
   const [quality, setQuality] = useState<QualityPref>(() => loadQualityPref());
+  const [look, setLook] = useState<Look>(() => loadLook());
   const [qualityLevel, setQualityLevel] = useState<QualityLevel | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -252,6 +254,11 @@ export default function App() {
   const changeQuality = (q: QualityPref) => {
     setQuality(q);
     engineRef.current?.setQuality(q);
+  };
+
+  const changeLook = (l: Look) => {
+    setLook(l);
+    engineRef.current?.setLook(l);
   };
 
   // 觸控：按畫面左半邊動左擋板、右半邊動右擋板（可以兩手同時按）
@@ -564,7 +571,7 @@ export default function App() {
               關閉
             </button>
           </div>
-          <SettingsPanel quality={quality} level={qualityLevel} onQuality={changeQuality} compact />
+          <SettingsPanel quality={quality} level={qualityLevel} onQuality={changeQuality} look={hasNewLook(tableId) ? look : undefined} onLook={changeLook} compact />
         </div>
       )}
 
@@ -724,6 +731,8 @@ export default function App() {
           quality={quality}
           level={qualityLevel}
           onQuality={changeQuality}
+          look={look}
+          onLook={changeLook}
           tableId={tableId}
           lastMode={mode}
           onPickTable={pickTable}

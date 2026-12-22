@@ -2,13 +2,15 @@ import * as THREE from 'three';
 import type { TableDef, InsertDef } from '../tables/types';
 import { BALL_RADIUS, PLUNGER_SPAWN, PLUNGER_REST_Z, type Simulation, type FxEvent } from '../sim/Simulation';
 import type { RulesStatus } from '../rules/Rules';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { levelSettings, type QualityLevel } from '../quality';
 import { createPlayfieldTexture, textTexture, FLOOR } from './playfield';
 
 // 依檯面資料蓋出 3D 場景，每一幀讀物理與規則的狀態來更新畫面。
 
 const SPARK_POOL = 140;
 
-interface InsertObj {
+export interface InsertObj {
   def: InsertDef;
   mat: THREE.MeshBasicMaterial;
   base: THREE.Color;
@@ -27,34 +29,39 @@ interface Spark {
 
 export class TableRenderer {
   readonly scene = new THREE.Scene();
-  private def: TableDef;
-  private sim: Simulation;
-  private balls: THREE.Mesh[] = [];
-  private flippers: THREE.Group[] = [];
-  private bumpers: Array<{ group: THREE.Group; core: THREE.MeshStandardMaterial; ring: THREE.Mesh; ringMat: THREE.MeshBasicMaterial; light: THREE.PointLight }> = [];
-  private slings: Array<{ mesh: THREE.Mesh; mat: THREE.MeshStandardMaterial }> = [];
-  private drops: THREE.Mesh[][] = [];
-  private spinners: THREE.Group[] = [];
-  private saucerRims: THREE.MeshBasicMaterial[] = [];
-  private magnets: Array<{ glow: THREE.MeshBasicMaterial; ring: THREE.Mesh }> = [];
-  private rampGlow: THREE.MeshStandardMaterial[] = [];
-  private lanes: InsertObj[] = [];
-  private inserts = new Map<string, InsertObj>();
-  private neonTubes: Array<{ core: THREE.MeshStandardMaterial; halo: THREE.MeshBasicMaterial; light: THREE.PointLight }> = [];
-  private gateMat: THREE.MeshStandardMaterial;
-  private plunger = new THREE.Group();
-  private kickPistons: THREE.Mesh[] = [];
-  private sparks: Spark[] = [];
-  private popups: Array<{ sprite: THREE.Sprite; canvas: HTMLCanvasElement; tex: THREE.CanvasTexture; life: number }> = [];
-  private textures: THREE.Texture[] = [];
-  private t = 0;
-  private tmpV = new THREE.Vector3();
+  protected def: TableDef;
+  protected sim: Simulation;
+  protected balls: THREE.Mesh[] = [];
+  protected flippers: THREE.Group[] = [];
+  protected bumpers: Array<{ group: THREE.Group; core: THREE.MeshStandardMaterial; ring: THREE.Mesh; ringMat: THREE.MeshBasicMaterial; light: THREE.PointLight }> = [];
+  protected slings: Array<{ mesh: THREE.Mesh; mat: THREE.MeshStandardMaterial }> = [];
+  protected drops: THREE.Mesh[][] = [];
+  protected spinners: THREE.Group[] = [];
+  protected saucerRims: THREE.MeshBasicMaterial[] = [];
+  protected magnets: Array<{ glow: THREE.MeshBasicMaterial; ring: THREE.Mesh }> = [];
+  protected rampGlow: THREE.MeshStandardMaterial[] = [];
+  protected lanes: InsertObj[] = [];
+  protected inserts = new Map<string, InsertObj>();
+  protected neonTubes: Array<{ core: THREE.MeshStandardMaterial; halo: THREE.MeshBasicMaterial; light: THREE.PointLight }> = [];
+  protected gateMat!: THREE.MeshStandardMaterial;
+  protected plunger = new THREE.Group();
+  protected kickPistons: THREE.Mesh[] = [];
+  protected sparks: Spark[] = [];
+  protected popups: Array<{ sprite: THREE.Sprite; canvas: HTMLCanvasElement; tex: THREE.CanvasTexture; life: number }> = [];
+  protected textures: THREE.Texture[] = [];
+  protected t = 0;
+  protected tmpV = new THREE.Vector3();
   shake = 0;
-  private keyLight!: THREE.DirectionalLight;
+  protected keyLight!: THREE.DirectionalLight;
 
-  constructor(def: TableDef, sim: Simulation, renderer: THREE.WebGLRenderer, lowQuality: boolean) {
+  constructor(def: TableDef, sim: Simulation) {
     this.def = def;
     this.sim = sim;
+  }
+
+  /** 蓋出整個場景（建構後呼叫一次） */
+  build(renderer: THREE.WebGLRenderer, lowQuality: boolean) {
+    const def = this.def;
     const scene = this.scene;
     const th = def.theme;
     scene.background = new THREE.Color(th.sky);
@@ -120,7 +127,7 @@ export class TableRenderer {
     this.buildPopups();
   }
 
-  private buildPopups() {
+  protected buildPopups() {
     for (let i = 0; i < 10; i++) {
       const canvas = document.createElement('canvas');
       canvas.width = 512;
@@ -137,7 +144,7 @@ export class TableRenderer {
     }
   }
 
-  private showPopup(x: number, z: number, text: string, color: number) {
+  protected showPopup(x: number, z: number, text: string, color: number) {
     const p = this.popups.find((q) => q.life <= 0) ?? this.popups.reduce((a, b) => (a.life < b.life ? a : b));
     const ctx = p.canvas.getContext('2d');
     if (!ctx) return;
@@ -158,7 +165,7 @@ export class TableRenderer {
   }
 
   // ---------------------------------------------------------------- 建構
-  private buildWalls() {
+  protected buildWalls() {
     const th = this.def.theme;
     const wallMat = new THREE.MeshStandardMaterial({ color: th.wall, roughness: 0.28, metalness: 0.65 });
     const guideMat = new THREE.MeshStandardMaterial({ color: th.guide, emissive: 0x0d214f, roughness: 0.25, metalness: 0.65 });
@@ -187,7 +194,7 @@ export class TableRenderer {
     }
   }
 
-  private buildArchAndTubes() {
+  protected buildArchAndTubes() {
     const th = this.def.theme;
     const a = this.def.arch;
     const wallMat = new THREE.MeshStandardMaterial({ color: th.wall, roughness: 0.28, metalness: 0.65 });
@@ -228,7 +235,7 @@ export class TableRenderer {
     }
   }
 
-  private buildBumpers() {
+  protected buildBumpers() {
     for (const b of this.def.bumpers) {
       const group = new THREE.Group();
       group.position.set(b.x, 0, b.z);
@@ -260,7 +267,7 @@ export class TableRenderer {
     }
   }
 
-  private buildSlings() {
+  protected buildSlings() {
     for (const s of this.def.slings) {
       const dx = s.b[0] - s.a[0];
       const dz = s.b[1] - s.a[1];
@@ -291,7 +298,7 @@ export class TableRenderer {
     }
   }
 
-  private buildFlippers() {
+  protected buildFlippers() {
     const mat = new THREE.MeshStandardMaterial({ color: 0xff7b00, emissive: 0x702200, emissiveIntensity: 0.55, roughness: 0.28, metalness: 0.32 });
     const cap = new THREE.MeshStandardMaterial({ color: 0xffe066, emissive: 0xffaa00, emissiveIntensity: 0.35, roughness: 0.18, metalness: 0.72 });
     for (const f of this.def.flippers) {
@@ -313,7 +320,7 @@ export class TableRenderer {
     }
   }
 
-  private buildDrops() {
+  protected buildDrops() {
     for (const bank of this.def.dropBanks) {
       const list: THREE.Mesh[] = [];
       for (const t of bank.targets) {
@@ -329,7 +336,7 @@ export class TableRenderer {
     }
   }
 
-  private buildSpinners() {
+  protected buildSpinners() {
     const postMat = new THREE.MeshStandardMaterial({ color: 0xc8d6e5, metalness: 0.9, roughness: 0.2 });
     for (const s of this.def.spinners) {
       for (const sx of [-1, 1]) {
@@ -356,7 +363,7 @@ export class TableRenderer {
     }
   }
 
-  private buildSaucers() {
+  protected buildSaucers() {
     for (const s of this.def.saucers) {
       const hole = new THREE.Mesh(new THREE.CircleGeometry(0.55, 28), new THREE.MeshBasicMaterial({ color: 0x020205 }));
       hole.rotation.x = -Math.PI / 2;
@@ -371,7 +378,7 @@ export class TableRenderer {
     }
   }
 
-  private buildMagnets() {
+  protected buildMagnets() {
     for (const m of this.def.magnets) {
       const disk = new THREE.Mesh(
         new THREE.CylinderGeometry(m.r * 0.75, m.r * 0.75, 0.04, 32),
@@ -394,7 +401,7 @@ export class TableRenderer {
     }
   }
 
-  private buildKickbacks() {
+  protected buildKickbacks() {
     for (const k of this.def.kickbacks) {
       const piston = new THREE.Mesh(
         new THREE.CylinderGeometry(0.22, 0.22, 0.5, 16),
@@ -407,7 +414,7 @@ export class TableRenderer {
     }
   }
 
-  private buildRamps() {
+  protected buildRamps() {
     const chrome = new THREE.MeshStandardMaterial({ color: 0xe8eefc, metalness: 0.95, roughness: 0.15 });
     const postMat = new THREE.MeshStandardMaterial({ color: 0x8d99ae, metalness: 0.85, roughness: 0.3 });
     const up = new THREE.Vector3(0, 1, 0);
@@ -463,7 +470,7 @@ export class TableRenderer {
     });
   }
 
-  private insertGeometry(d: InsertDef): THREE.BufferGeometry {
+  protected insertGeometry(d: InsertDef): THREE.BufferGeometry {
     const s = d.size;
     if (d.shape === 'circle') return new THREE.CircleGeometry(s, 24);
     if (d.shape === 'diamond') return new THREE.CircleGeometry(s, 4);
@@ -480,7 +487,7 @@ export class TableRenderer {
     return new THREE.ShapeGeometry(shape);
   }
 
-  private makeInsert(d: InsertDef): InsertObj {
+  protected makeInsert(d: InsertDef): InsertObj {
     const base = new THREE.Color(d.color);
     let map: THREE.Texture | null = null;
     if (d.text) {
@@ -502,7 +509,7 @@ export class TableRenderer {
     return { def: d, mat, base };
   }
 
-  private buildInserts() {
+  protected buildInserts() {
     for (const d of this.def.inserts) this.inserts.set(d.id, this.makeInsert(d));
     for (const r of this.def.rollovers) {
       this.lanes.push(this.makeInsert({ id: r.id, x: r.x, z: r.z, size: 0.36, shape: 'circle', color: this.def.theme.neonA, text: r.label }));
@@ -526,7 +533,7 @@ export class TableRenderer {
     });
   }
 
-  private buildBackSign() {
+  protected buildBackSign() {
     const tex = textTexture(this.def.nameEn, '#ffffff', 256, 'bold 120px "Chakra Petch", Impact, sans-serif');
     this.textures.push(tex);
     const sign = new THREE.Mesh(
@@ -545,7 +552,7 @@ export class TableRenderer {
     this.scene.add(glow);
   }
 
-  private buildPlunger() {
+  protected buildPlunger() {
     const head = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.45, 20), new THREE.MeshStandardMaterial({ color: 0xff5e57, emissive: 0x7a1212, roughness: 0.35, metalness: 0.4 }));
     head.rotation.x = Math.PI / 2;
     head.position.set(0, 0.42, 0);
@@ -558,7 +565,7 @@ export class TableRenderer {
     this.scene.add(this.plunger);
   }
 
-  private buildBalls() {
+  protected buildBalls() {
     const geo = new THREE.SphereGeometry(BALL_RADIUS, 28, 28);
     const mat = new THREE.MeshStandardMaterial({ color: 0xf4f8ff, metalness: 0.96, roughness: 0.1 });
     for (let i = 0; i < this.sim.balls.length; i++) {
@@ -570,7 +577,7 @@ export class TableRenderer {
     }
   }
 
-  private buildSparks() {
+  protected buildSparks() {
     const geo = new THREE.BoxGeometry(0.065, 0.065, 0.28);
     for (let i = 0; i < SPARK_POOL; i++) {
       const mat = new THREE.MeshBasicMaterial({ color: 0xffe066, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
@@ -581,7 +588,7 @@ export class TableRenderer {
     }
   }
 
-  private spawnSparks(x: number, z: number, nx: number, nz: number, color: number, count = 24) {
+  protected spawnSparks(x: number, z: number, nx: number, nz: number, color: number, count = 24) {
     let n = 0;
     for (const p of this.sparks) {
       if (n >= count) break;
@@ -611,17 +618,32 @@ export class TableRenderer {
     else if (fx.kind === 'shake') this.shake = Math.max(this.shake, fx.amount ?? 0.1);
   }
 
-  private setInsert(obj: InsertObj | undefined, level: number) {
+  protected setInsert(obj: InsertObj | undefined, level: number) {
     if (!obj) return;
     obj.mat.opacity = 0.22 + level * 0.78;
     obj.mat.color.copy(obj.base).multiplyScalar(0.55 + level * 0.9);
   }
 
+  protected blink(hz: number) {
+    return Math.sin(this.t * Math.PI * 2 * hz) > 0 ? 1 : 0.15;
+  }
+
   update(dt: number, st: RulesStatus) {
     this.t += dt;
+    this.updateMechs(dt, st);
+    this.updateLamps(st);
+    this.gateMat.opacity = this.sim.gateClosed ? 0.7 : 0.16;
+    const pz = PLUNGER_REST_Z + this.sim.plungerCharge * 1.35;
+    this.plunger.position.z += (pz - this.plunger.position.z) * Math.min(1, dt * 22);
+    this.updatePopups(dt);
+    this.updateSparks(dt);
+  }
+
+  /** 球、擋板、凸塊、標靶等會動的東西 */
+  protected updateMechs(_dt: number, st: RulesStatus) {
     const t = this.t;
     const sim = this.sim;
-    const blink = (hz: number) => (Math.sin(t * Math.PI * 2 * hz) > 0 ? 1 : 0.15);
+    const blink = (hz: number) => this.blink(hz);
 
     sim.balls.forEach((b, i) => {
       const m = this.balls[i];
@@ -701,8 +723,12 @@ export class TableRenderer {
       const mat = piston.material as THREE.MeshStandardMaterial;
       mat.emissiveIntensity = st.kickbackLit ? 0.9 : 0.1;
     }
+  }
 
-    // 燈號
+  /** 檯面燈號 */
+  protected updateLamps(st: RulesStatus) {
+    const t = this.t;
+    const blink = (hz: number) => this.blink(hz);
     const ins = this.inserts;
     const rampLevel = st.multiball ? blink(4) : st.combo > 0 ? blink(6) : 0.35;
     for (const r of this.def.ramps) this.setInsert(ins.get('arrow-' + r.id), rampLevel);
@@ -724,12 +750,10 @@ export class TableRenderer {
       this.lanes.forEach((l, i) => this.setInsert(l, Math.sin(t * 12 + i) > 0 ? 1 : 0.2));
       this.rampGlow.forEach((m) => (m.emissiveIntensity = 0.4 + 0.6 * blink(6)));
     }
+  }
 
-    this.gateMat.opacity = sim.gateClosed ? 0.7 : 0.16;
-    const pz = PLUNGER_REST_Z + sim.plungerCharge * 1.35;
-    this.plunger.position.z += (pz - this.plunger.position.z) * Math.min(1, dt * 22);
-
-    // 得分數字往上飄
+  /** 得分數字往上飄 */
+  protected updatePopups(dt: number) {
     for (const p of this.popups) {
       if (p.life <= 0) continue;
       p.life -= dt;
@@ -737,8 +761,9 @@ export class TableRenderer {
       (p.sprite.material as THREE.SpriteMaterial).opacity = Math.min(1, p.life * 2.5);
       if (p.life <= 0) p.sprite.visible = false;
     }
+  }
 
-    // 火花
+  protected updateSparks(dt: number) {
     for (const p of this.sparks) {
       if (!p.active) continue;
       p.life += dt;
@@ -766,6 +791,31 @@ export class TableRenderer {
     }
   }
 
+  // ---------------------------------------------------------------- 給引擎用的掛勾（新版外觀會覆寫）
+  /** 反射用的環境貼圖 */
+  createEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const rt = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    const env = rt.texture;
+    env.addEventListener('dispose', () => rt.dispose());
+    pmrem.dispose();
+    return env;
+  }
+
+  setLevel(level: QualityLevel) {
+    const st = levelSettings(level);
+    this.setShadows(st.shadows, st.shadowMap);
+  }
+
+  setSize(_w: number, _h: number, _pixelRatio: number) {}
+
+  /** 遊戲裡發生的聲音事件，拿來配畫面效果 */
+  cue(_name: string) {}
+
+  render(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
+    renderer.render(this.scene, camera);
+  }
+
   dispose() {
     this.scene.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -777,5 +827,6 @@ export class TableRenderer {
       }
     });
     this.textures.forEach((t) => t.dispose());
+    this.keyLight.shadow.dispose();
   }
 }

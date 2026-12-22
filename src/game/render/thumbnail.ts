@@ -1,13 +1,17 @@
 // 選單用的檯面縮圖：底圖再疊上牆、彈跳柱、坡道、擋板的簡圖（純 2D，不需要 3D 顯示）。
 import type { TableDef } from '../tables/types';
 import { drawPlayfieldCanvas, FLOOR } from './playfield';
+import { drawCityComposite } from './neonCityArt';
+import { hasNewLook, loadLook } from './createView';
 
 const cache = new Map<string, string>();
 
 const hex = (n: number, a = 1) => `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
 
 export function tableThumbnail(def: TableDef, w = 150): string {
-  const hit = cache.get(def.id);
+  const fresh = hasNewLook(def.id) && loadLook() === 'new';
+  const key = def.id + (fresh ? ':new' : '');
+  const hit = cache.get(key);
   if (hit) return hit;
   const h = Math.round(w * (FLOOR.d / FLOOR.w));
   const c = document.createElement('canvas');
@@ -16,7 +20,7 @@ export function tableThumbnail(def: TableDef, w = 150): string {
   const ctx = c.getContext('2d');
   if (!ctx) return '';
   try {
-    ctx.drawImage(drawPlayfieldCanvas(def), 0, 0, w, h);
+    ctx.drawImage(fresh ? drawCityComposite(def) : drawPlayfieldCanvas(def), 0, 0, w, h);
   } catch {
     ctx.fillStyle = def.theme.floor[0];
     ctx.fillRect(0, 0, w, h);
@@ -97,6 +101,6 @@ export function tableThumbnail(def: TableDef, w = 150): string {
   } catch {
     url = '';
   }
-  cache.set(def.id, url);
+  cache.set(key, url);
   return url;
 }
